@@ -33,8 +33,8 @@ class ExcelExporterV201Test(unittest.TestCase):
         ]
         self.assertEqual(flatten_categories(cats), ["x", "y", "z"])
 
-    def test_official_product_dropdown_contains_only_two_flow_products(self):
-        """京东散单时效产品下拉框应仅包含生鲜标快和生鲜特快。"""
+    def test_official_product_dropdown_contains_all_flow_products(self):
+        """京东散单时效产品下拉框应包含全部固定流向产品。"""
         from config_manager import load_app_config
 
         cfg = load_app_config()
@@ -48,7 +48,7 @@ class ExcelExporterV201Test(unittest.TestCase):
         dd_sheet = wb["下拉选项"]
         exported_options = [
             dd_sheet.cell(row=row, column=1).value
-            for row in range(2, 4)
+            for row in range(2, 2 + len(options))
         ]
         self.assertEqual(exported_options, options)
 

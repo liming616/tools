@@ -84,16 +84,28 @@ class AppConfigV201Test(unittest.TestCase):
         self.assertNotIn("件数", fields)
         self.assertEqual(
             official["dropdown_options"]["时效产品"],
-            ["生鲜标快", "生鲜特快"],
+            ["生鲜标快", "生鲜特快", "电商标快", "京东标快", "京东特快"],
         )
 
 
 
     def test_fixed_all_flow_product_options(self):
-        """两个模板应提供全流向生鲜特快和生鲜标快。"""
+        """两个模板应提供全部固定全流向产品。"""
         expected = {
-            "JD_MONTHLY": (("p0", "全流向-生鲜特快", "生鲜特快"), ("p4", "全流向-生鲜标快", "生鲜标快")),
-            "JD_OFFICIAL": (("q0", "全流向-生鲜特快", "生鲜特快"), ("q4", "全流向-生鲜标快", "生鲜标快")),
+            "JD_MONTHLY": (
+                ("p0", "全流向-生鲜特快", "生鲜特快"),
+                ("p4", "全流向-生鲜标快", "生鲜标快"),
+                ("p5", "全流向-电商标快", "电商标快"),
+                ("p6", "全流向-京东标快", "京东标快"),
+                ("p7", "全流向-京东特快", "京东特快"),
+            ),
+            "JD_OFFICIAL": (
+                ("q0", "全流向-生鲜特快", "生鲜特快"),
+                ("q4", "全流向-生鲜标快", "生鲜标快"),
+                ("q5", "全流向-电商标快", "电商标快"),
+                ("q6", "全流向-京东标快", "京东标快"),
+                ("q7", "全流向-京东特快", "京东特快"),
+            ),
         }
         for template_key, options in expected.items():
             strategies = get_flow_strategies(self.cfg, template_key)
