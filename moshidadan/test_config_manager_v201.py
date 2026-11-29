@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config_manager import (
     DEFAULT_CONFIG,
+    _migrate_config,
     get_default_temperature,
     get_flow_strategies,
     validate_flow_strategy_selection,
@@ -57,5 +58,35 @@ class ConfigManagerV201Test(unittest.TestCase):
         """自动识别和连击复制默认都应开启。"""
         self.assertTrue(DEFAULT_CONFIG["auto_recognize"])
         self.assertTrue(DEFAULT_CONFIG["combo_copy"])
+
+
+class ConfigMigrationV4Test(unittest.TestCase):
+    """配置版本 4 的 DeepSeek 默认值与迁移行为测试。"""
+
+    def test_migrate_v3_adds_deepseek_defaults(self):
+        """v3 配置升级时应补齐 DeepSeek 默认配置。"""
+        migrated = _migrate_config({"version": 3}, 3)
+        self.assertEqual(migrated["deepseek"]["api_key_cipher"], "aes-256-gcm-v1")
+        self.assertEqual(migrated["deepseek"]["model"], "deepseek-flash")
+        self.assertTrue(migrated["deepseek"]["enabled"])
+        self.assertEqual(migrated["deepseek"]["timeout_seconds"], 25)
+
+    def test_migrate_v3_preserves_existing_deepseek_values(self):
+        """v3 迁移应保留已有 DeepSeek 配置并补齐缺失字段。"""
+        migrated = _migrate_config(
+            {
+                "version": 3,
+                "deepseek": {
+                    "model": "custom-model",
+                    "timeout_seconds": 40,
+                },
+            },
+            3,
+        )
+        self.assertEqual(migrated["deepseek"]["model"], "custom-model")
+        self.assertEqual(migrated["deepseek"]["timeout_seconds"], 40)
+        self.assertEqual(migrated["deepseek"]["api_key_cipher"], "aes-256-gcm-v1")
+
+
 if __name__ == "__main__":
     unittest.main()

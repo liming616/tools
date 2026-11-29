@@ -20,7 +20,7 @@ from paths import app_dir, resource_path
 # ======================== 常量 ========================
 
 CONFIG_FILE = os.path.join(app_dir(), "config.json")
-CONFIG_VERSION = 3  # 当前配置版本
+CONFIG_VERSION = 4  # 当前配置版本
 
 # 应用元数据配置（随 exe 打包，只读）
 APP_CONFIG_FILE = "app_config.json"
@@ -40,8 +40,23 @@ DEFAULT_APP_CONFIG = {
     "template_configs": {},
 }
 
+DEEPSEEK_DEFAULT_CONFIG = {
+    "enabled": True,
+    "api_key_cipher": "aes-256-gcm-v1",
+    "api_key_enc": "",
+    "key_version": "v1",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "thinking_enabled": True,
+    "timeout_seconds": 25,
+    "max_retries": 1,
+    "cooldown_seconds": 60,
+    "max_input_chars": 6000,
+}
+
 # 配置 Schema 定义
 CONFIG_SCHEMA = {
+    "deepseek": dict,               # DeepSeek 识别配置
     "wechat_keywords": list,       # list[str]
     "poll_interval_ms": int,       # 100-2000
     "auto_transfer": (bool, int),  # bool
@@ -88,6 +103,7 @@ DEFAULT_CONFIG = {
     "save_dir": "",
     "sender_profiles": [],
     "default_sender": {},
+    "deepseek": deepcopy(DEEPSEEK_DEFAULT_CONFIG),
     "version": CONFIG_VERSION,
 }
 
@@ -250,6 +266,7 @@ def _migrate_config(raw: dict, from_version: int) -> dict:
     v1 -> v2: 新增 double_click_interval_ms, double_click_pos_tolerance,
               max_errors_per_minute, auto_save_interval_s, log_retention_days
     v2 -> v3: 新增 v2.0.1 运行期配置字段（模板/寄件人/策略/开关/目录/档案）
+    v3 -> v4: 新增 DeepSeek 识别配置
     """
     if from_version < 2:
         # v1 没有这些字段 → 用默认值
@@ -277,6 +294,14 @@ def _migrate_config(raw: dict, from_version: int) -> dict:
         ]:
             if key not in raw:
                 raw[key] = deepcopy(DEFAULT_CONFIG[key])
+
+    if from_version < 4:
+        # v3 没有 DeepSeek 配置 → 合并默认值并保留已有自定义项
+        deepseek_config = deepcopy(DEEPSEEK_DEFAULT_CONFIG)
+        existing = raw.get("deepseek")
+        if isinstance(existing, dict):
+            deepseek_config.update(existing)
+        raw["deepseek"] = deepseek_config
 
     return raw
 

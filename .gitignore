@@ -67,6 +67,10 @@ dist/
 moshidadan/build/
 moshidadan/dist/
 moshidadan/logs/
+moshidadan/config.json
+moshidadan/app_secret.generated.json
+moshidadan/app_secret_key.generated.py
+moshidadan/.env.build
 moshidadan/__pycache__/
 moshidadan/*.log
 *.pyc
