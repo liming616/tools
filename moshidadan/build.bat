@@ -64,6 +64,26 @@ if %errorlevel% neq 0 (
 )
 
 :: ============================================================
+::  检查 DeepSeek 加密依赖和可选内置 Key
+:: ============================================================
+python -c "import cryptography" >nul 2>&1
+if %errorlevel% neq 0 (
+    echo 正在安装 cryptography...
+    python -m pip install "cryptography>=42.0.0"
+    if %errorlevel% neq 0 (
+        echo ❌ cryptography 安装失败
+        pause
+        exit /b 1
+    )
+)
+
+if exist app_secret.generated.json (
+    echo 检测到内置 DeepSeek Key 密文
+) else (
+    echo 未配置内置 DeepSeek Key，将使用用户自定义 Key 或本地识别
+)
+
+:: ============================================================
 ::  生成图标（可选）
 :: ============================================================
 if not exist icon.ico (

@@ -94,6 +94,13 @@ echo [3/4] 安装打包工具 (PyInstaller + Pillow)...
 echo   这可能需要 1-2 分钟，请稍候...
 echo.
 
+python -m pip install -r requirements.txt
+if %errorlevel% neq 0 (
+    echo    ❌ 项目依赖安装失败
+    pause
+    exit /b 1
+)
+
 python -m pip install pyinstaller Pillow
 if %errorlevel% neq 0 (
     echo.

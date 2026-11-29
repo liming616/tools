@@ -1,8 +1,11 @@
 """DeepSeek 识别入口集成测试。"""
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import main as main_mod
+from deepseek_key_tool import collect_generated_secret_datas
 from ai_recognition import RecognitionOutcome
 
 
@@ -76,3 +79,22 @@ class DeepSeekIntegrationTest(unittest.TestCase):
         app._append_row.assert_called_once_with({"name": "李四", "sender": {"sender_name": "王五"}})
         app._frame.clear_receiver_text.assert_called_once()
         self.assertIn("已识别", app._frame.set_status.call_args.args[0])
+
+
+class PackagingLayoutTest(unittest.TestCase):
+    """验证可选密钥文件的打包收集规则。"""
+
+    def test_generated_secret_files_are_optional(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(collect_generated_secret_datas(directory), [])
+            secret = Path(directory) / "app_secret.generated.json"
+            key = Path(directory) / "app_secret_key.generated.py"
+            secret.write_text("{}", encoding="utf-8")
+            key.write_text("SECRET_KEY_B64 = ''\n", encoding="utf-8")
+            self.assertEqual(
+                collect_generated_secret_datas(directory),
+                [
+                    ("app_secret.generated.json", "."),
+                    ("app_secret_key.generated.py", "."),
+                ],
+            )

@@ -10,6 +10,8 @@ import json
 import os
 import sys
 
+from deepseek_key_tool import collect_generated_secret_datas
+
 _icon = 'icon.ico' if os.path.exists('icon.ico') else None
 
 # 从通用配置读取应用名和版本号，产物名随版本号自动同步
@@ -23,13 +25,14 @@ except Exception:
 _APP_NAME = _APP_CONFIG.get('app_name', '产地快打')
 _APP_VERSION = str(_APP_CONFIG.get('version', '') or '').strip()
 _EXE_NAME = "{}_{}".format(_APP_NAME, _APP_VERSION) if _APP_VERSION else _APP_NAME
+_generated_secret_datas = collect_generated_secret_datas(".")
 
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('app_config.json', '.')],
+    datas=[('app_config.json', '.')] + _generated_secret_datas,
     hiddenimports=[
         'tkinter',
         'tkinter.ttk',
@@ -59,6 +62,14 @@ a = Analysis(
         'flow_product',
         'recognition',
         'sender_manager',
+        'secret_manager',
+        'deepseek_client',
+        'source_consistency',
+        'ai_recognition',
+        'ai_worker',
+        'deepseek_dialog',
+        'cryptography',
+        'cryptography.hazmat.primitives.ciphers.aead',
         'openpyxl',
         'xlrd',
     ],
