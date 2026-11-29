@@ -12,6 +12,7 @@ from deepseek_key_tool import (
     encrypt_build_key,
     encrypt_user_key,
     generate_master_key,
+    load_build_master_key,
     verify_secret,
     write_master_key_module,
 )
@@ -67,3 +68,23 @@ class DeepSeekKeyToolTest(unittest.TestCase):
                     ("app_secret_key.generated.py", "."),
                 ],
             )
+
+
+    def test_load_master_key_from_env_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env.build"
+            env_file.write_text(
+                "MOSHIDADAN_SECRET_KEY=" + base64.b64encode(b"6" * 32).decode("ascii") + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                load_build_master_key(str(env_file)),
+                base64.b64encode(b"6" * 32).decode("ascii"),
+            )
+
+    def test_one_click_batch_exists_and_calls_tool(self):
+        batch = Path(__file__).with_name("setup_deepseek_key.bat")
+        self.assertTrue(batch.exists())
+        content = batch.read_text(encoding="utf-8")
+        self.assertIn("deepseek_key_tool.py encrypt-build-key", content)
+        self.assertNotIn("set /p", content.lower())

@@ -78,3 +78,13 @@ def merge_note_fragments(*fragments) -> str:
             seen.add(key)
             result.append(part)
     return "; ".join(result)
+
+
+def normalize_multiline_text(text: str) -> str:
+    """逐行规范化文本并保留非空行边界，用于多个收件人输入。"""
+    lines = []
+    for line in str(text or "").splitlines():
+        normalized = normalize_text(line)
+        if normalized:
+            lines.append(normalized)
+    return "\n".join(lines)

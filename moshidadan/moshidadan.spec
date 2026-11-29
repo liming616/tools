@@ -10,7 +10,6 @@ import json
 import os
 import sys
 
-from deepseek_key_tool import collect_generated_secret_datas
 
 _icon = 'icon.ico' if os.path.exists('icon.ico') else None
 
@@ -25,7 +24,10 @@ except Exception:
 _APP_NAME = _APP_CONFIG.get('app_name', '产地快打')
 _APP_VERSION = str(_APP_CONFIG.get('version', '') or '').strip()
 _EXE_NAME = "{}_{}".format(_APP_NAME, _APP_VERSION) if _APP_VERSION else _APP_NAME
-_generated_secret_datas = collect_generated_secret_datas(".")
+_generated_secret_datas = []
+for _secret_name in ("app_secret.generated.json", "app_secret_key.generated.py"):
+    if os.path.exists(_secret_name):
+        _generated_secret_datas.append((_secret_name, "."))
 
 
 a = Analysis(

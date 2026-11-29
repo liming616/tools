@@ -25,7 +25,12 @@ from template_manager import (
     get_list_headers, get_export_categories,
     flatten_export_fields, empty_fields_dict,
 )
-from recognition import normalize_text, recognize_batch, recognize_line
+from recognition import (
+    normalize_multiline_text,
+    normalize_text,
+    recognize_batch,
+    recognize_line,
+)
 from flow_product import resolve_product
 from sender_manager import SenderManager
 from parser import configure_surnames
@@ -205,12 +210,12 @@ class App:
 
     def handle_clipboard_text(self, text):
         """剪贴板新文本：寄件框焦点优先，其次自动识别，再按其他焦点路由。"""
-        normalized = normalize_text(text)
+        normalized = normalize_multiline_text(text)
         if not normalized:
             return
         target = self._frame.get_focus_target()
         if target == "sender":
-            self._frame.replace_sender_selection(normalized)
+            self._frame.replace_sender_selection(normalize_text(text))
             return
         if self._auto_recognize:
             if not self._recognition_config_ready():
@@ -221,17 +226,14 @@ class App:
                 self._frame.set_status("DeepSeek 识别中...")
                 return
             lines = recognize_batch(normalized)
-            fields = lines[0] if lines else {}
-            if not fields:
+            if not lines:
                 return
             sender_fields = self._resolve_current_recognition_sender_fields()
             if sender_fields is None:
                 self._frame.set_status("寄件信息未配置，操作前请先配置")
                 return
-            self._append_row(self._merge_fields(fields, sender_fields))
-            return
-        if target == "receiver":
-            self._frame.append_receiver(normalized)
+            for fields in lines:
+                self._append_row(self._merge_fields(fields, sender_fields))
             return
         self._frame.append_receiver(normalized)
 
@@ -872,8 +874,6 @@ class App:
         sender_text = str(job.get("sender_text") or "")
         kind = job.get("kind", "auto")
         rows = recognize_batch(receiver_text)
-        if kind == "auto":
-            rows = rows[:1]
         sender_fields = self._resolve_text_recognition_sender_fields(sender_text)
         if sender_fields is None:
             self._frame.set_status("寄件信息未配置，已使用本地识别")

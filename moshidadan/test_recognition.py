@@ -5,7 +5,12 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from recognition import normalize_text, recognize_line, recognize_batch
+from recognition import (
+    normalize_multiline_text,
+    normalize_text,
+    recognize_line,
+    recognize_batch,
+)
 
 
 class RecognitionTest(unittest.TestCase):
@@ -66,3 +71,11 @@ class RecognitionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_normalize_multiline_text_preserves_recipient_lines(self):
+        text = " 张三 13800138000 北京市朝阳区xx路1号 \n\n 李四 13900139000 上海市浦东新区yy路2号 "
+        self.assertEqual(
+            normalize_multiline_text(text),
+            "张三 13800138000 北京市朝阳区xx路1号\n李四 13900139000 上海市浦东新区yy路2号",
+        )

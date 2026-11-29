@@ -98,3 +98,31 @@ class PackagingLayoutTest(unittest.TestCase):
                     ("app_secret_key.generated.py", "."),
                 ],
             )
+
+
+    def test_auto_multiline_receiver_preserves_lines_for_deepseek(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = True
+        app._config = {"deepseek": {"enabled": True}}
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+        app._frame.get_sender_text.return_value = "王五 13700137000 北京市"
+        app._recognition_config_ready = mock.Mock(return_value=True)
+        app._submit_ai_job = mock.Mock()
+
+        app.handle_clipboard_text(
+            "张三 13800138000 北京市朝阳区xx路1号\n"
+            "李四 13900139000 上海市浦东新区yy路2号"
+        )
+
+        app._submit_ai_job.assert_called_once_with(
+            "auto",
+            "王五 13700137000 北京市",
+            "张三 13800138000 北京市朝阳区xx路1号\n李四 13900139000 上海市浦东新区yy路2号",
+        )
+
+
+    def test_build_batch_checks_pyinstaller_exit_code(self):
+        content = Path(__file__).with_name("build.bat").read_text(encoding="utf-8")
+        self.assertIn("PyInstaller 打包失败", content)
+        self.assertIn("if errorlevel 1", content)

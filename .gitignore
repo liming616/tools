@@ -71,6 +71,9 @@ moshidadan/config.json
 moshidadan/app_secret.generated.json
 moshidadan/app_secret_key.generated.py
 moshidadan/.env.build
+moshidadan/deepseek_api_key_plain.txt
+moshidadan/*_decrypted*.txt
+moshidadan/*_plaintext*.txt
 moshidadan/__pycache__/
 moshidadan/*.log
 *.pyc

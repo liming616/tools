@@ -18,7 +18,7 @@ class AiRecognitionSchemaTest(unittest.TestCase):
         )
         payload = json.loads(content)
         self.assertEqual(payload["sender_text"], "王五 13700137000 北京市")
-        self.assertIn("李四", payload["receiver_text"])
+        self.assertEqual(payload["receiver_lines"], ["李四 13900139000 上海市"])
 
     def test_order_like_requires_phone_address_or_label(self):
         self.assertTrue(is_order_like("张三 13800138000 北京市朝阳区"))
@@ -44,6 +44,14 @@ class AiRecognitionSchemaTest(unittest.TestCase):
     def test_validate_payload_rejects_non_object_sender(self):
         with self.assertRaises(ValueError):
             validate_ai_payload({"sender": "bad", "receivers": []}, 1)
+
+    def test_validate_payload_rejects_merged_receiver_lines(self):
+        payload = {
+            "sender": {},
+            "receivers": [{"source_indexes": [0], "name": "张三"}],
+        }
+        with self.assertRaises(ValueError):
+            validate_ai_payload(payload, 2)
 
     def test_validate_payload_rejects_out_of_range_source_index(self):
         payload = {
@@ -161,10 +169,30 @@ class RecognitionCoordinatorTest(unittest.TestCase):
         self.assertIn("冷却", second.warnings[0])
 
 
-    def test_grouped_multiline_order_does_not_append_duplicate_local_rows(self):
-        payload = self._payload()
-        payload["sender"] = {}
-        payload["receivers"][0]["source_indexes"] = [0, 1, 2, 3]
+    def test_multiline_input_returns_one_row_per_line(self):
+        payload = {
+            "sender": {},
+            "receivers": [
+                {
+                    "source_indexes": [0],
+                    "name": "张三",
+                    "phone": "13800138000",
+                    "landline": "",
+                    "full_address": "北京市朝阳区xx路1号",
+                    "unmatched_text": "",
+                    "confidence": 0.9,
+                },
+                {
+                    "source_indexes": [1],
+                    "name": "李四",
+                    "phone": "13900139000",
+                    "landline": "",
+                    "full_address": "上海市浦东新区yy路2号",
+                    "unmatched_text": "",
+                    "confidence": 0.9,
+                },
+            ],
+        }
         coordinator = RecognitionCoordinator(
             {"deepseek": {"enabled": True}},
             FakeSecretManager(),
@@ -172,16 +200,35 @@ class RecognitionCoordinatorTest(unittest.TestCase):
             lambda text: {},
             lambda text: [
                 {"name": "张三"},
-                {"phone": "13800138000"},
-                {"full_address": "北京市朝阳区xx路1号"},
-                {"notes": "周末配送"},
+                {"name": "李四"},
             ],
         )
         outcome = coordinator.recognize_receiver(
-            "张三\n13800138000\n北京市朝阳区xx路1号\n周末配送"
+            "张三 13800138000 北京市朝阳区xx路1号\n"
+            "李四 13900139000 上海市浦东新区yy路2号"
         )
-        self.assertEqual(len(outcome.receiver_rows), 1)
-        self.assertEqual(outcome.receiver_rows[0]["name"], "张三")
+        self.assertEqual(len(outcome.receiver_rows), 2)
+        self.assertEqual(
+            [row["name"] for row in outcome.receiver_rows], ["张三", "李四"]
+        )
+
+    def test_deepseek_merged_rows_falls_back_to_multiline_local_rows(self):
+        payload = self._payload()
+        payload["sender"] = {}
+        payload["receivers"][0]["source_indexes"] = [0]
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(payload),
+            lambda text: {},
+            lambda text: [{"name": "张三"}, {"name": "李四"}],
+        )
+        outcome = coordinator.recognize_receiver(
+            "张三 13800138000 北京市朝阳区xx路1号\n"
+            "李四 13900139000 上海市浦东新区yy路2号"
+        )
+        self.assertEqual(outcome.source, "local")
+        self.assertEqual(len(outcome.receiver_rows), 2)
 
     def test_ungrounded_ai_address_falls_back_to_local_address(self):
         payload = self._payload()

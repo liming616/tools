@@ -105,6 +105,20 @@ def collect_generated_secret_datas(directory: str = ".") -> list[tuple[str, str]
     return result
 
 
+def load_build_master_key(env_file: str = ".env.build") -> str:
+    """从构建环境文件读取主密钥 Base64。"""
+    path = Path(env_file)
+    if not path.exists():
+        return ""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("MOSHIDADAN_SECRET_KEY="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        return ""
+    return ""
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="DeepSeek Key 加密工具")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -131,9 +145,13 @@ def main(argv=None) -> int:
         print("已生成 app_secret_key.generated.py 和 .env.build")
         return 0
     if not master_key_b64:
-        raise SystemExit("MOSHIDADAN_SECRET_KEY 未配置")
+        master_key_b64 = load_build_master_key(".env.build")
+    if not master_key_b64:
+        raise SystemExit("MOSHIDADAN_SECRET_KEY 未配置，且未找到 .env.build")
     if args.command == "encrypt-build-key":
-        api_key = os.environ.get("DEEPSEEK_API_KEY", "")
+        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not api_key:
+            api_key = getpass.getpass("请输入 DeepSeek API Key（输入不显示）: ").strip()
         encrypt_build_key(api_key, master_key_b64, os.getcwd())
         print("已生成 app_secret.generated.json")
     elif args.command == "encrypt-user-key":

@@ -13,7 +13,9 @@ sender_text 只能产生寄件人字段，receiver_text 只能产生收件人字
 手机号、座机、姓名、完整地址必须逐字来自对应原文。
 不要输出省、市、区县，只输出 full_address。
 无法确定的字段输出空字符串。
-所有接收人必须返回 source_indexes，表示该订单来自 receiver_text 的哪些非空行。
+receiver_text 的每个非空行都是一条独立收件人订单。
+receivers 的数量和顺序必须与 receiver_lines 完全一致，每个接收人只能对应一个 source_indexes。
+第 i 个接收人的 source_indexes 必须是 [i]。
 严格输出 json。JSON 示例：
 {
   "sender": {"name": "王五", "phone": "13700137000", "landline": "", "full_address": "北京市朝阳区", "company": "", "confidence": 0.9},
@@ -28,10 +30,15 @@ _LABEL_RE = re.compile(r"(收件人|收货人|寄件人|联系人|电话|地址)
 
 def build_user_content(sender_text: str, receiver_text: str) -> str:
     """构建发送给 DeepSeek 的用户 JSON。"""
+    receiver_text = str(receiver_text or "")
+    receiver_lines = [
+        line.strip() for line in receiver_text.splitlines() if line.strip()
+    ]
     return json.dumps(
         {
             "sender_text": str(sender_text or ""),
-            "receiver_text": str(receiver_text or ""),
+            "receiver_text": receiver_text,
+            "receiver_lines": receiver_lines,
         },
         ensure_ascii=False,
     )
@@ -57,15 +64,14 @@ def validate_ai_payload(payload: dict, receiver_line_count: int) -> dict:
         raise ValueError("sender 必须是对象")
     if not isinstance(receivers, list):
         raise ValueError("receivers 必须是数组")
-    for row in receivers:
+    if len(receivers) != receiver_line_count:
+        raise ValueError("receivers 数量必须与收件人非空行数一致")
+    for expected_index, row in enumerate(receivers):
         if not isinstance(row, dict):
             raise ValueError("receivers 元素必须是对象")
         indexes = row.get("source_indexes")
-        if not isinstance(indexes, list) or not indexes:
-            raise ValueError("source_indexes 必须是非空数组")
-        for index in indexes:
-            if not isinstance(index, int) or index < 0 or index >= receiver_line_count:
-                raise ValueError("source_indexes 越界")
+        if indexes != [expected_index]:
+            raise ValueError("每个接收人必须对应一条独立的源文本行")
         for key in ("name", "phone", "landline", "full_address", "unmatched_text"):
             value = row.get(key, "")
             if value is not None and not isinstance(value, str):
