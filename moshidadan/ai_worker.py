@@ -1,0 +1,63 @@
+"""后台 AI 识别工作线程。"""
+import queue
+import threading
+
+
+class AiRecognitionWorker:
+    """串行执行识别回调，并通过线程安全队列返回结果。"""
+
+    def __init__(self, recognize_callback):
+        self._recognize_callback = recognize_callback
+        self._requests = queue.Queue()
+        self._results = queue.Queue()
+        self._running = False
+        self._thread = None
+
+    def start(self) -> None:
+        """启动 daemon 工作线程。"""
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(
+            target=self._loop,
+            daemon=True,
+            name="deepseek-recognition-worker",
+        )
+        self._thread.start()
+
+    def submit(self, request_id, sender_text, receiver_text) -> None:
+        """提交一个识别请求。"""
+        self._requests.put(
+            (
+                str(request_id),
+                str(sender_text or ""),
+                str(receiver_text or ""),
+            )
+        )
+
+    def poll_result(self):
+        """非阻塞读取一条完成结果。"""
+        try:
+            return self._results.get_nowait()
+        except queue.Empty:
+            return None
+
+    def stop(self) -> None:
+        """停止工作线程。"""
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+    def _loop(self) -> None:
+        """按提交顺序处理请求。"""
+        while self._running:
+            try:
+                request_id, sender_text, receiver_text = self._requests.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            try:
+                outcome = self._recognize_callback(sender_text, receiver_text)
+                self._results.put((request_id, outcome, None))
+            except Exception as exc:
+                self._results.put((request_id, None, exc))
