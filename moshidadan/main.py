@@ -39,6 +39,7 @@ from hook_engine import MouseHook
 from excel_exporter import write_export_excel
 from app_frame import AppFrame
 from dialogs import SenderConfigDialog
+from deepseek_dialog import DeepSeekConfigDialog
 from ai_recognition import RecognitionCoordinator, RecognitionOutcome, is_order_like
 from ai_worker import AiRecognitionWorker
 from deepseek_client import DeepSeekClient
@@ -74,6 +75,7 @@ class App:
         self._frame.on_recognize = self._on_recognize
         self._frame.on_save = self._export_excel
         self._frame.on_config_clicked = self._on_config_clicked
+        self._frame.on_deepseek_config_clicked = self._on_deepseek_config_clicked
         self._frame.on_save_dir_clicked = self._on_save_dir_clicked
         self._frame.on_help_clicked = self._on_help_clicked
         self._frame.on_cell_edited = self._on_cell_edited
@@ -449,6 +451,51 @@ class App:
         self._sender_mgr = SenderManager(config)
         save_config(config)
         self._refresh_sender_config_status()
+
+    def _on_deepseek_config_clicked(self):
+        """打开 DeepSeek 识别设置。"""
+        dialog = DeepSeekConfigDialog(
+            self._frame,
+            self._config,
+            getattr(self, "_master_key", None),
+            self._on_deepseek_config_saved,
+            self._test_deepseek_connection,
+        )
+        dialog.wait_window()
+
+    def _on_deepseek_config_saved(self, config):
+        """保存 DeepSeek 设置并重建 Key 解析和协调器。"""
+        self._config = config
+        save_config(self._config)
+        self._secret_manager = SecretManager(
+            self._config,
+            resource_path("app_secret.generated.json"),
+            getattr(self, "_master_key", None),
+        )
+        self._recognition_coordinator = RecognitionCoordinator(
+            self._config,
+            self._secret_manager,
+            self._create_deepseek_client,
+            self._resolve_text_recognition_sender_fields,
+            self._local_recognize_rows,
+        )
+        self._frame.set_status("DeepSeek 配置已保存")
+
+    def _test_deepseek_connection(self, config, input_key):
+        """使用固定测试 JSON 验证 DeepSeek 连接。"""
+        api_key = str(input_key or "").strip()
+        if not api_key:
+            resolution = self._secret_manager.resolve()
+            api_key = resolution.value
+        if not api_key:
+            raise RuntimeError("API Key 未配置")
+        client = self._create_deepseek_client(api_key)
+        result = client.chat_json(
+            "请严格输出 json：{\"ok\":true}",
+            "{\"test\":true}",
+        )
+        if not isinstance(result, dict):
+            raise RuntimeError("返回格式错误")
 
     def _on_save_dir_clicked(self):
         """选择文件保存目录。"""

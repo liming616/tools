@@ -82,6 +82,7 @@ class AppFrame(tk.Tk):
         self.on_recognize = None
         self.on_save = None
         self.on_config_clicked = None
+        self.on_deepseek_config_clicked = None
         self.on_save_dir_clicked = None
         self.on_help_clicked = None
         self.on_row_checked = None
@@ -171,6 +172,12 @@ class AppFrame(tk.Tk):
         right = ttk.Frame(header, style="Card.TFrame")
         right.pack(side=tk.RIGHT)
         self._build_help_button(right)
+        ttk.Button(
+            right,
+            text="DeepSeek 设置",
+            style="Outline.TButton",
+            command=lambda: self._fire(self.on_deepseek_config_clicked),
+        ).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(right, text="寄件信息配置", style="Outline.TButton",
                    command=lambda: self._fire(self.on_config_clicked)).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(right, text="文件保存位置", style="Outline.TButton",
