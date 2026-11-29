@@ -178,16 +178,26 @@ class RecognitionCoordinator:
             payload.get("sender", {}) or {}, local_sender or {}, sender_text
         )
         merged_receivers = []
+        covered_indexes = set()
         ai_receivers = payload.get("receivers", []) or []
-        for index, ai_row in enumerate(ai_receivers):
-            local_row = local_receivers[index] if index < len(local_receivers) else {}
-            source_text = "\n".join(lines[i] for i in ai_row["source_indexes"])
+        for ai_row in ai_receivers:
+            source_indexes = ai_row["source_indexes"]
+            covered_indexes.update(source_indexes)
+            local_index = source_indexes[0]
+            local_row = (
+                local_receivers[local_index]
+                if local_index < len(local_receivers)
+                else {}
+            )
+            source_text = "\n".join(lines[i] for i in source_indexes)
             row, row_warnings = self._merge_receiver(ai_row, local_row, source_text)
             merged_receivers.append(row)
             warnings.extend(row_warnings)
-        for index in range(len(ai_receivers), len(local_receivers)):
-            merged_receivers.append(local_receivers[index])
-            warnings.append("第 " + str(index + 1) + " 条使用本地识别")
+        for index, local_row in enumerate(local_receivers):
+            if index in covered_indexes:
+                continue
+            merged_receivers.append(local_row)
+            warnings.append("第 " + str(index + 1) + " 行使用本地识别")
         source = "deepseek" if not warnings else "mixed"
         return RecognitionOutcome(merged_sender, merged_receivers, source, warnings)
 

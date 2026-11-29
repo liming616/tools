@@ -99,21 +99,28 @@ class SecretManager:
         if self._master_key is None:
             return ApiKeyResolution("", "none", "加密主密钥不可用")
         user_error = ""
-        user_payload = str(
-            (self._runtime_config.get("deepseek") or {}).get("api_key_enc") or ""
-        ).strip()
+        user_cfg = self._runtime_config.get("deepseek") or {}
+        user_payload = str(user_cfg.get("api_key_enc") or "").strip()
         if user_payload:
             try:
                 return ApiKeyResolution(
-                    decrypt_api_key(user_payload, self._master_key), "user"
+                    decrypt_api_key(
+                        user_payload,
+                        self._master_key,
+                        str(user_cfg.get("key_version") or "v1"),
+                    ),
+                    "user",
                 )
             except Exception as exc:
                 user_error = "用户 Key 解密失败: " + type(exc).__name__
-        builtin_payload = self._load_builtin_payload()
+        builtin_payload, builtin_version = self._load_builtin_secret()
         if builtin_payload:
             try:
                 return ApiKeyResolution(
-                    decrypt_api_key(builtin_payload, self._master_key), "builtin"
+                    decrypt_api_key(
+                        builtin_payload, self._master_key, builtin_version
+                    ),
+                    "builtin",
                 )
             except Exception as exc:
                 builtin_error = "内置 Key 解密失败: " + type(exc).__name__
@@ -123,11 +130,15 @@ class SecretManager:
                 )
         return ApiKeyResolution("", "none", user_error or "API Key 未配置")
 
-    def _load_builtin_payload(self) -> str:
-        """读取程序内置 Key 密文。"""
+    def _load_builtin_secret(self) -> tuple[str, str]:
+        """读取程序内置 Key 密文及版本。"""
         try:
             with open(self._builtin_secret_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            return str((data.get("deepseek") or {}).get("api_key_enc") or "").strip()
+            cfg = data.get("deepseek") or {}
+            return (
+                str(cfg.get("api_key_enc") or "").strip(),
+                str(cfg.get("key_version") or "v1"),
+            )
         except (OSError, ValueError, TypeError):
-            return ""
+            return "", "v1"

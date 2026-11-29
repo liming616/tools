@@ -160,6 +160,29 @@ class RecognitionCoordinatorTest(unittest.TestCase):
         self.assertIn("已使用本地识别", first.warnings[0])
         self.assertIn("冷却", second.warnings[0])
 
+
+    def test_grouped_multiline_order_does_not_append_duplicate_local_rows(self):
+        payload = self._payload()
+        payload["sender"] = {}
+        payload["receivers"][0]["source_indexes"] = [0, 1, 2, 3]
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(payload),
+            lambda text: {},
+            lambda text: [
+                {"name": "张三"},
+                {"phone": "13800138000"},
+                {"full_address": "北京市朝阳区xx路1号"},
+                {"notes": "周末配送"},
+            ],
+        )
+        outcome = coordinator.recognize_receiver(
+            "张三\n13800138000\n北京市朝阳区xx路1号\n周末配送"
+        )
+        self.assertEqual(len(outcome.receiver_rows), 1)
+        self.assertEqual(outcome.receiver_rows[0]["name"], "张三")
+
     def test_ungrounded_ai_address_falls_back_to_local_address(self):
         payload = self._payload()
         payload["receivers"][0]["full_address"] = "上海市浦东新区xx路2号"

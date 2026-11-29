@@ -72,6 +72,22 @@ class SecretManagerSourceTest(unittest.TestCase):
         self.assertEqual(result.value, "sk-built-in")
         self.assertEqual(result.source, "builtin")
 
+    def test_key_version_is_used_for_user_and_builtin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            builtin = os.path.join(directory, "app_secret.generated.json")
+            builtin_payload = encrypt_api_key("sk-built-in-v2", self.master_key, "v2")
+            with open(builtin, "w", encoding="utf-8") as f:
+                json.dump({"deepseek": {"api_key_enc": builtin_payload, "key_version": "v2"}}, f)
+            manager = SecretManager({}, builtin, self.master_key)
+            self.assertEqual(manager.resolve().value, "sk-built-in-v2")
+            user_payload = encrypt_api_key("sk-user-v2", self.master_key, "v2")
+            manager = SecretManager(
+                {"deepseek": {"api_key_enc": user_payload, "key_version": "v2"}},
+                builtin,
+                self.master_key,
+            )
+            self.assertEqual(manager.resolve().value, "sk-user-v2")
+
     def test_missing_all_returns_none(self):
         manager = SecretManager({}, "missing.json", self.master_key)
         result = manager.resolve()
