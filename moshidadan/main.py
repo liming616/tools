@@ -11,7 +11,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, filedialog
 
-from paths import app_dir
+from paths import app_dir, resource_path
 from logger import get_logger, log_exception
 from crash_handler import install_crash_handler, show_error_dialog
 from single_instance import acquire_single_instance
@@ -39,6 +39,10 @@ from hook_engine import MouseHook
 from excel_exporter import write_export_excel
 from app_frame import AppFrame
 from dialogs import SenderConfigDialog
+from ai_recognition import RecognitionCoordinator, RecognitionOutcome, is_order_like
+from ai_worker import AiRecognitionWorker
+from deepseek_client import DeepSeekClient
+from secret_manager import SecretManager, load_master_key
 
 logger = get_logger("moshidadan.main")
 
@@ -76,6 +80,7 @@ class App:
         self._frame.on_row_checked = self._on_row_checked
         self._frame.on_select_all = self._on_select_all
         self._frame.on_delete_selected = self._delete_selected_rows
+        self._init_ai_recognition()
 
         # 剪贴板与连击
         self._clipboard_worker = ClipboardWorker()
@@ -208,6 +213,10 @@ class App:
         if self._auto_recognize:
             if not self._recognition_config_ready():
                 self._frame.set_status("寄件信息或流向产品配置未完成，操作前请先配置")
+                return
+            if self._deepseek_enabled() and is_order_like(normalized):
+                self._submit_ai_job("auto", self._frame.get_sender_text(), normalized)
+                self._frame.set_status("DeepSeek 识别中...")
                 return
             lines = recognize_batch(normalized)
             fields = lines[0] if lines else {}
@@ -350,6 +359,10 @@ class App:
             self._frame.set_status("收件人文本为空")
             return
         if not self._ensure_recognition_config("文本识别"):
+            return
+        if self._deepseek_enabled():
+            self._submit_ai_job("manual", self._frame.get_sender_text(), text)
+            self._frame.set_status("DeepSeek 识别中...")
             return
         sender_fields = self._resolve_current_recognition_sender_fields()
         if sender_fields is None:
@@ -516,6 +529,9 @@ class App:
         save_config(self._config)
         self._stop_mouse_capture()
         self._clipboard_worker.stop()
+        ai_worker = getattr(self, "_ai_worker", None)
+        if ai_worker is not None:
+            ai_worker.stop()
         self._frame.destroy()
 
     # ---------- 字段映射 ----------
@@ -729,6 +745,109 @@ class App:
         self._frame.set_status("识别配置已完成")
         return True
 
+
+    # ---------- DeepSeek 异步识别 ----------
+
+    def _deepseek_enabled(self) -> bool:
+        """仅在显式启用 DeepSeek 时进入异步识别。"""
+        return bool((self._config.get("deepseek") or {}).get("enabled", False))
+
+    def _init_ai_recognition(self) -> None:
+        """初始化 DeepSeek 协调器、后台线程和主线程轮询。"""
+        self._pending_ai_jobs = {}
+        self._ai_request_seq = 0
+        self._master_key = load_master_key(resource_path("app_secret_key.generated.py"))
+        self._secret_manager = SecretManager(
+            self._config,
+            resource_path("app_secret.generated.json"),
+            self._master_key,
+        )
+        self._recognition_coordinator = RecognitionCoordinator(
+            self._config,
+            self._secret_manager,
+            self._create_deepseek_client,
+            self._resolve_text_recognition_sender_fields,
+            self._local_recognize_rows,
+        )
+        self._ai_worker = AiRecognitionWorker(self._recognize_in_worker)
+        self._ai_worker.start()
+        self._frame.after(100, self._poll_ai_results)
+
+    def _create_deepseek_client(self, api_key):
+        """按当前配置创建 DeepSeek 客户端。"""
+        cfg = self._config.get("deepseek") or {}
+        return DeepSeekClient(
+            api_key=api_key,
+            base_url=cfg.get("base_url", "https://api.deepseek.com"),
+            model=cfg.get("model", "deepseek-flash"),
+            thinking_enabled=bool(cfg.get("thinking_enabled", True)),
+            timeout_seconds=int(cfg.get("timeout_seconds", 25)),
+            max_retries=int(cfg.get("max_retries", 1)),
+        )
+
+    def _local_recognize_rows(self, text):
+        """为协调器提供本地收件人识别。"""
+        return recognize_batch(text)
+
+    def _recognize_in_worker(self, sender_text, receiver_text):
+        """在后台线程执行 DeepSeek 识别，不访问 Tkinter。"""
+        return self._recognition_coordinator.recognize_pair(sender_text, receiver_text)
+
+    def _submit_ai_job(self, kind, sender_text, receiver_text) -> None:
+        """提交后台 AI 识别任务。"""
+        self._ai_request_seq += 1
+        request_id = "ai-" + str(self._ai_request_seq)
+        self._pending_ai_jobs[request_id] = {
+            "kind": kind,
+            "sender_text": str(sender_text or ""),
+            "receiver_text": str(receiver_text or ""),
+        }
+        self._ai_worker.submit(request_id, sender_text, receiver_text)
+
+    def _poll_ai_results(self) -> None:
+        """主线程轮询后台识别结果。"""
+        while True:
+            result = self._ai_worker.poll_result()
+            if result is None:
+                break
+            request_id, outcome, error = result
+            job = self._pending_ai_jobs.pop(request_id, {})
+            if error is not None:
+                self._apply_local_fallback(job)
+                continue
+            self._apply_recognition_outcome(job.get("kind", "auto"), outcome)
+        if self._frame.winfo_exists():
+            self._frame.after(100, self._poll_ai_results)
+
+    def _apply_local_fallback(self, job: dict) -> None:
+        """后台异常时在主线程执行本地兜底。"""
+        receiver_text = str(job.get("receiver_text") or "")
+        sender_text = str(job.get("sender_text") or "")
+        kind = job.get("kind", "auto")
+        rows = recognize_batch(receiver_text)
+        if kind == "auto":
+            rows = rows[:1]
+        sender_fields = self._resolve_text_recognition_sender_fields(sender_text)
+        if sender_fields is None:
+            self._frame.set_status("寄件信息未配置，已使用本地识别")
+            return
+        for fields in rows:
+            self._append_row(self._merge_fields(fields, sender_fields))
+        if kind == "manual":
+            self._frame.clear_receiver_text()
+        self._frame.set_status("DeepSeek 不可用，已使用本地识别")
+
+    def _apply_recognition_outcome(self, kind, outcome: RecognitionOutcome) -> None:
+        """把协调器结果合入列表，并处理手动识别清空。"""
+        sender_fields = outcome.sender_fields or {}
+        for fields in outcome.receiver_rows:
+            self._append_row(self._merge_fields(fields, sender_fields))
+        if kind == "manual":
+            self._frame.clear_receiver_text()
+        status = "已识别 " + str(len(self._row_data)) + " 条"
+        if outcome.warnings:
+            status += "，" + str(len(outcome.warnings)) + " 项使用本地兜底"
+        self._frame.set_status(status)
 
 def main() -> None:
     """主入口：单实例 + 崩溃处理 + 加载配置 + 启动主窗口。"""

@@ -1,0 +1,78 @@
+"""DeepSeek 识别入口集成测试。"""
+import unittest
+from unittest import mock
+
+import main as main_mod
+from ai_recognition import RecognitionOutcome
+
+
+class DeepSeekIntegrationTest(unittest.TestCase):
+    def test_manual_recognize_submits_background_job_when_enabled(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {"deepseek": {"enabled": True}}
+        app._frame = mock.Mock()
+        app._frame.get_receiver_text.return_value = "李四 13900139000 上海市浦东新区"
+        app._frame.get_sender_text.return_value = "王五 13700137000 北京市"
+        app._ensure_recognition_config = mock.Mock(return_value=True)
+        app._submit_ai_job = mock.Mock()
+
+        app._on_recognize()
+
+        app._submit_ai_job.assert_called_once_with(
+            "manual", "王五 13700137000 北京市", "李四 13900139000 上海市浦东新区"
+        )
+        app._frame.clear_receiver_text.assert_not_called()
+
+    def test_auto_order_like_submits_background_job_when_enabled(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = True
+        app._config = {"deepseek": {"enabled": True}}
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+        app._frame.get_sender_text.return_value = "王五 13700137000 北京市"
+        app._recognition_config_ready = mock.Mock(return_value=True)
+        app._submit_ai_job = mock.Mock()
+
+        app.handle_clipboard_text("李四 13900139000 上海市")
+
+        app._submit_ai_job.assert_called_once_with(
+            "auto", "王五 13700137000 北京市", "李四 13900139000 上海市"
+        )
+
+    def test_poll_applies_outcome_and_repeats(self):
+        app = main_mod.App.__new__(main_mod.App)
+        outcome = RecognitionOutcome(
+            sender_fields={"sender_name": "王五"},
+            receiver_rows=[{"name": "李四"}],
+            source="deepseek",
+            warnings=[],
+        )
+        app._ai_worker = mock.Mock()
+        app._ai_worker.poll_result.side_effect = [("ai-1", outcome, None), None]
+        app._pending_ai_jobs = {"ai-1": {"kind": "manual"}}
+        app._apply_recognition_outcome = mock.Mock()
+        app._frame = mock.Mock()
+        app._frame.winfo_exists.return_value = False
+
+        app._poll_ai_results()
+
+        app._apply_recognition_outcome.assert_called_once_with("manual", outcome)
+
+    def test_apply_outcome_merges_sender_and_clears_manual_text(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._row_data = []
+        app._frame = mock.Mock()
+        app._merge_fields = mock.Mock(side_effect=lambda row, sender: {"name": row["name"], "sender": sender})
+        app._append_row = mock.Mock()
+        outcome = RecognitionOutcome(
+            sender_fields={"sender_name": "王五"},
+            receiver_rows=[{"name": "李四"}],
+            source="deepseek",
+            warnings=[],
+        )
+
+        app._apply_recognition_outcome("manual", outcome)
+
+        app._append_row.assert_called_once_with({"name": "李四", "sender": {"sender_name": "王五"}})
+        app._frame.clear_receiver_text.assert_called_once()
+        self.assertIn("已识别", app._frame.set_status.call_args.args[0])
