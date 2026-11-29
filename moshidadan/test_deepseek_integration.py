@@ -126,3 +126,13 @@ class PackagingLayoutTest(unittest.TestCase):
         content = Path(__file__).with_name("build.bat").read_text(encoding="utf-8")
         self.assertIn("PyInstaller 打包失败", content)
         self.assertIn("if errorlevel 1", content)
+
+
+    def test_build_batch_uses_script_directory_and_windows_line_endings(self):
+        batch = Path(__file__).with_name("build.bat")
+        raw = batch.read_bytes()
+        content = raw.decode("utf-8")
+        self.assertIn('cd /d "%~dp0"', content)
+        self.assertTrue(content.startswith("@echo off"))
+        self.assertIn("\r\n", raw.decode("utf-8"))
+        self.assertTrue(content.rstrip().endswith("pause"))

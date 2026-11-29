@@ -1,6 +1,10 @@
 @echo off
+setlocal EnableExtensions
+cd /d "%~dp0"
+set "PYTHONUTF8=1"
 chcp 65001 >nul 2>&1
 title 产地快打 - 打包
+echo 工作目录: %CD%
 echo ========================================
 echo   产地快打 - 打包 (build.bat)
 echo ========================================
