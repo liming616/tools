@@ -484,14 +484,19 @@ class App:
         self._frame.set_status("DeepSeek 配置已保存")
 
     def _test_deepseek_connection(self, config, input_key):
-        """使用固定测试 JSON 验证 DeepSeek 连接。"""
+        """使用对话框当前配置和固定 JSON 验证 DeepSeek 连接。"""
         api_key = str(input_key or "").strip()
         if not api_key:
-            resolution = self._secret_manager.resolve()
+            current_secret_manager = SecretManager(
+                config,
+                resource_path("app_secret.generated.json"),
+                getattr(self, "_master_key", None),
+            )
+            resolution = current_secret_manager.resolve()
             api_key = resolution.value
-        if not api_key:
-            raise RuntimeError("API Key 未配置")
-        client = self._create_deepseek_client(api_key)
+            if not api_key:
+                raise RuntimeError(resolution.error or "API Key 未配置")
+        client = self._create_deepseek_client(api_key, config)
         result = client.chat_json(
             "请严格输出 json：{\"ok\":true}",
             "{\"test\":true}",
@@ -822,14 +827,14 @@ class App:
         self._ai_worker.start()
         self._frame.after(100, self._poll_ai_results)
 
-    def _create_deepseek_client(self, api_key):
-        """按当前配置创建 DeepSeek 客户端。"""
-        cfg = self._config.get("deepseek") or {}
+    def _create_deepseek_client(self, api_key, config=None):
+        """按指定或当前配置创建 DeepSeek 客户端。"""
+        cfg = ((config or self._config).get("deepseek") or {})
         return DeepSeekClient(
             api_key=api_key,
             base_url=cfg.get("base_url", "https://api.deepseek.com"),
             model=cfg.get("model", "deepseek-flash"),
-            thinking_enabled=bool(cfg.get("thinking_enabled", True)),
+            thinking_enabled=bool(cfg.get("thinking_enabled", False)),
             timeout_seconds=int(cfg.get("timeout_seconds", 25)),
             max_retries=int(cfg.get("max_retries", 1)),
         )
@@ -862,7 +867,10 @@ class App:
             request_id, outcome, error = result
             job = self._pending_ai_jobs.pop(request_id, {})
             if error is not None:
-                self._apply_local_fallback(job)
+                if self._deepseek_enabled():
+                    self._frame.set_status("DeepSeek 识别失败，未使用本地兜底")
+                else:
+                    self._apply_local_fallback(job)
                 continue
             self._apply_recognition_outcome(job.get("kind", "auto"), outcome)
         if self._frame.winfo_exists():
@@ -886,14 +894,27 @@ class App:
 
     def _apply_recognition_outcome(self, kind, outcome: RecognitionOutcome) -> None:
         """把协调器结果合入列表，并处理手动识别清空。"""
-        sender_fields = outcome.sender_fields or {}
+        if outcome.source == "error":
+            message = outcome.warnings[0] if outcome.warnings else "DeepSeek 识别失败"
+            self._frame.set_status(message)
+            return
+        sender_fields = {}
+        sender_mgr = getattr(self, "_sender_mgr", None)
+        if sender_mgr is not None:
+            sender_fields.update(sender_mgr.get_selected_sender_fields())
+        for key, value in (outcome.sender_fields or {}).items():
+            if str(value or "").strip():
+                sender_fields[key] = value
         for fields in outcome.receiver_rows:
             self._append_row(self._merge_fields(fields, sender_fields))
         if kind == "manual":
             self._frame.clear_receiver_text()
         status = "已识别 " + str(len(self._row_data)) + " 条"
         if outcome.warnings:
-            status += "，" + str(len(outcome.warnings)) + " 项使用本地兜底"
+            if outcome.source == "local":
+                status += "，" + str(len(outcome.warnings)) + " 项使用本地识别"
+            else:
+                status += "，" + str(len(outcome.warnings)) + " 项需要核对"
         self._frame.set_status(status)
 
 def main() -> None:

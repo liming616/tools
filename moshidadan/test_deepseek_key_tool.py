@@ -16,6 +16,7 @@ from deepseek_key_tool import (
     verify_secret,
     write_master_key_module,
 )
+from secret_manager import encrypt_api_key
 
 
 class DeepSeekKeyToolTest(unittest.TestCase):
@@ -29,6 +30,12 @@ class DeepSeekKeyToolTest(unittest.TestCase):
             self.assertTrue(os.path.exists(key_path))
             self.assertEqual(result["deepseek"]["api_key_cipher"], "aes-256-gcm-v1")
 
+    def test_encrypt_build_key_rejects_invalid_key_format(self):
+        master_key_b64 = base64.b64encode(b"7" * 32).decode("ascii")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                encrypt_build_key("xx", master_key_b64, directory)
+
     def test_init_master_key_creates_module_without_api_key(self):
         with tempfile.TemporaryDirectory() as directory:
             key_file = write_master_key_module(generate_master_key(), directory)
@@ -36,6 +43,17 @@ class DeepSeekKeyToolTest(unittest.TestCase):
             source = Path(key_file).read_text(encoding="utf-8")
             self.assertIn("get_master_key", source)
             self.assertNotIn("sk-", source)
+
+    def test_verify_secret_rejects_invalid_key_format(self):
+        master_key_b64 = base64.b64encode(b"9" * 32).decode("ascii")
+        with tempfile.TemporaryDirectory() as directory:
+            result = encrypt_build_key("sk-build-key", master_key_b64, directory)
+            secret_file = Path(directory) / "app_secret.generated.json"
+            data = json.loads(secret_file.read_text(encoding="utf-8"))
+            data["deepseek"]["api_key_enc"] = encrypt_api_key("xx", b"9" * 32)
+            secret_file.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                verify_secret(str(secret_file), master_key_b64)
 
     def test_user_key_round_trip_and_clear(self):
         master_key_b64 = base64.b64encode(b"3" * 32).decode("ascii")

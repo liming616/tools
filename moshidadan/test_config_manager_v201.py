@@ -68,6 +68,7 @@ class ConfigMigrationV4Test(unittest.TestCase):
         migrated = _migrate_config({"version": 3}, 3)
         self.assertEqual(migrated["deepseek"]["api_key_cipher"], "aes-256-gcm-v1")
         self.assertEqual(migrated["deepseek"]["model"], "deepseek-flash")
+        self.assertFalse(migrated["deepseek"]["thinking_enabled"])
         self.assertTrue(migrated["deepseek"]["enabled"])
         self.assertEqual(migrated["deepseek"]["timeout_seconds"], 25)
 

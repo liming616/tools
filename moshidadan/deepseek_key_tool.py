@@ -40,10 +40,19 @@ def write_master_key_module(master_key_b64: str, output_dir: str) -> str:
     return str(key_file)
 
 
+def _validate_api_key(api_key: str) -> str:
+    """校验 DeepSeek API Key 的基本格式。"""
+    value = str(api_key or "").strip()
+    if not value:
+        raise ValueError("DEEPSEEK_API_KEY 未配置")
+    if len(value) <= 8 or not value.startswith("sk-"):
+        raise ValueError("DeepSeek API Key 格式无效，应以 sk- 开头")
+    return value
+
+
 def encrypt_build_key(api_key: str, master_key_b64: str, output_dir: str) -> dict:
     """生成程序内置 API Key 密文和主密钥模块。"""
-    if not api_key:
-        raise ValueError("DEEPSEEK_API_KEY 未配置")
+    api_key = _validate_api_key(api_key)
     master_key = base64.b64decode(master_key_b64, validate=True)
     payload = encrypt_api_key(api_key, master_key)
     secret_data = {
@@ -62,8 +71,7 @@ def encrypt_build_key(api_key: str, master_key_b64: str, output_dir: str) -> dic
 
 def encrypt_user_key(api_key: str, master_key_b64: str, config_path: str) -> bool:
     """把用户自定义 API Key 加密写入运行配置。"""
-    if not api_key:
-        raise ValueError("API Key 不能为空")
+    api_key = _validate_api_key(api_key)
     master_key = base64.b64decode(master_key_b64, validate=True)
     payload = encrypt_api_key(api_key, master_key)
     path = Path(config_path)
@@ -83,7 +91,7 @@ def verify_secret(secret_file: str, master_key_b64: str) -> str:
     payload = str((data.get("deepseek") or {}).get("api_key_enc") or "")
     if not payload:
         raise ValueError("api_key_enc 未配置")
-    return decrypt_api_key(payload, master_key)
+    return _validate_api_key(decrypt_api_key(payload, master_key))
 
 
 def clear_user_key(config_path: str) -> bool:

@@ -1,4 +1,5 @@
 """DeepSeek 配置弹窗逻辑测试。"""
+import tkinter as tk
 import unittest
 from unittest import mock
 
@@ -42,3 +43,20 @@ class DeepSeekDialogLogicTest(unittest.TestCase):
             dialog._clear_user_key()
         self.assertEqual(dialog._config["deepseek"]["api_key_enc"], "")
         self.assertEqual(dialog._config["deepseek"]["model"], "deepseek-flash")
+
+
+    def test_dialog_defaults_disable_thinking_and_select_flash(self):
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            dialog = DeepSeekConfigDialog(
+                root,
+                {"deepseek": {}},
+                b"a" * 32,
+                on_save=None,
+            )
+            self.assertEqual(dialog._model_var.get(), "deepseek-flash")
+            self.assertFalse(dialog._thinking_var.get())
+            dialog.destroy()
+        finally:
+            root.destroy()

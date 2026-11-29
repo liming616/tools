@@ -1,6 +1,7 @@
 """DeepSeek 识别 Prompt 与响应结构测试。"""
 import json
 import unittest
+from unittest import mock
 
 from ai_recognition import (
     RecognitionCoordinator,
@@ -144,29 +145,72 @@ class RecognitionCoordinatorTest(unittest.TestCase):
         self.assertEqual(outcome.receiver_rows[0]["name"], "李四")
         self.assertEqual(outcome.source, "deepseek")
 
-    def test_missing_key_uses_local_result(self):
-        outcome = self._coordinator(
-            secret_manager=FakeSecretManager("", "none", "API Key 未配置")
-        ).recognize_receiver("李四 13900139000 上海市浦东新区")
-        self.assertEqual(outcome.source, "local")
-        self.assertEqual(outcome.receiver_rows[0]["name"], "本地李四")
+    def test_missing_key_does_not_use_local_recognition(self):
+        local_sender = mock.Mock(return_value={"sender_name": "本地寄件人"})
+        local_receiver = mock.Mock(return_value=[{"name": "本地李四"}])
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager("", "none", "API Key 未配置"),
+            lambda key: FakeClient(self._payload()),
+            local_sender,
+            local_receiver,
+        )
+        outcome = coordinator.recognize_receiver("李四 13900139000 上海市浦东新区")
+        self.assertEqual(outcome.source, "error")
+        self.assertEqual(outcome.receiver_rows, [])
         self.assertIn("API Key", outcome.warnings[0])
+        local_sender.assert_not_called()
+        local_receiver.assert_not_called()
 
-    def test_input_over_limit_skips_deepseek(self):
-        coordinator = self._coordinator(
-            config={"deepseek": {"enabled": True, "max_input_chars": 5}}
+    def test_input_over_limit_does_not_use_local_recognition(self):
+        local_sender = mock.Mock()
+        local_receiver = mock.Mock()
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True, "max_input_chars": 5}},
+            FakeSecretManager(),
+            lambda key: FakeClient(self._payload()),
+            local_sender,
+            local_receiver,
+        )
+        outcome = coordinator.recognize_receiver("李四 13900139000 上海市")
+        self.assertEqual(outcome.source, "error")
+        self.assertEqual(outcome.receiver_rows, [])
+        self.assertIn("超过", outcome.warnings[0])
+        local_sender.assert_not_called()
+        local_receiver.assert_not_called()
+
+    def test_client_error_does_not_use_local_and_enters_cooldown(self):
+        local_sender = mock.Mock()
+        local_receiver = mock.Mock()
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(error=RuntimeError("offline")),
+            local_sender,
+            local_receiver,
+        )
+        first = coordinator.recognize_receiver("李四 13900139000 上海市")
+        second = coordinator.recognize_receiver("李四 13900139000 上海市")
+        self.assertEqual(first.source, "error")
+        self.assertEqual(first.receiver_rows, [])
+        self.assertIn("未使用本地兜底", first.warnings[0])
+        self.assertIn("冷却", second.warnings[0])
+        local_sender.assert_not_called()
+        local_receiver.assert_not_called()
+
+    def test_deepseek_disabled_still_uses_local_recognition(self):
+        local_receiver = mock.Mock(return_value=[{"name": "本地李四"}])
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": False}},
+            FakeSecretManager(),
+            lambda key: FakeClient(self._payload()),
+            lambda text: {"sender_name": "本地寄件人"},
+            local_receiver,
         )
         outcome = coordinator.recognize_receiver("李四 13900139000 上海市")
         self.assertEqual(outcome.source, "local")
-        self.assertIn("超过", outcome.warnings[0])
-
-    def test_client_error_uses_local_and_enters_cooldown(self):
-        coordinator = self._coordinator(client=FakeClient(error=RuntimeError("offline")))
-        first = coordinator.recognize_receiver("李四 13900139000 上海市")
-        second = coordinator.recognize_receiver("李四 13900139000 上海市")
-        self.assertEqual(first.source, "local")
-        self.assertIn("已使用本地识别", first.warnings[0])
-        self.assertIn("冷却", second.warnings[0])
+        self.assertEqual(outcome.receiver_rows[0]["name"], "本地李四")
+        local_receiver.assert_called_once()
 
 
     def test_multiline_input_returns_one_row_per_line(self):
@@ -212,7 +256,7 @@ class RecognitionCoordinatorTest(unittest.TestCase):
             [row["name"] for row in outcome.receiver_rows], ["张三", "李四"]
         )
 
-    def test_deepseek_merged_rows_falls_back_to_multiline_local_rows(self):
+    def test_deepseek_merged_rows_moves_source_lines_to_notes(self):
         payload = self._payload()
         payload["sender"] = {}
         payload["receivers"][0]["source_indexes"] = [0]
@@ -227,16 +271,65 @@ class RecognitionCoordinatorTest(unittest.TestCase):
             "张三 13800138000 北京市朝阳区xx路1号\n"
             "李四 13900139000 上海市浦东新区yy路2号"
         )
-        self.assertEqual(outcome.source, "local")
+        self.assertEqual(outcome.source, "mixed")
         self.assertEqual(len(outcome.receiver_rows), 2)
+        self.assertEqual([row["name"] for row in outcome.receiver_rows], ["", ""])
+        self.assertEqual(
+            [row["notes"] for row in outcome.receiver_rows],
+            [
+                "张三 13800138000 北京市朝阳区xx路1号",
+                "李四 13900139000 上海市浦东新区yy路2号",
+            ],
+        )
 
-    def test_ungrounded_ai_address_falls_back_to_local_address(self):
+    def test_ungrounded_ai_address_is_left_empty_instead_of_local_fallback(self):
         payload = self._payload()
         payload["receivers"][0]["full_address"] = "上海市浦东新区xx路2号"
         outcome = self._coordinator(client=FakeClient(payload)).recognize_receiver(
             "李四 13900139000 上海市浦东新区"
         )
-        self.assertEqual(
-            outcome.receiver_rows[0]["full_address"], "上海市浦东新区"
-        )
+        self.assertEqual(outcome.receiver_rows[0]["full_address"], "")
+        self.assertEqual(outcome.receiver_rows[0]["name"], "李四")
         self.assertEqual(outcome.source, "mixed")
+        self.assertTrue(outcome.warnings)
+
+
+    def test_empty_deepseek_receiver_puts_source_in_notes_without_local_fields(self):
+        payload = {
+            "sender": {},
+            "receivers": [
+                {
+                    "source_indexes": [0],
+                    "name": "",
+                    "phone": "",
+                    "landline": "",
+                    "full_address": "",
+                    "unmatched_text": "",
+                    "confidence": 0.0,
+                }
+            ],
+        }
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(payload),
+            lambda text: {},
+            lambda text: [
+                {
+                    "name": "孙先生",
+                    "phone": "18273823222",
+                    "landline": "",
+                    "full_address": "孙先生 18273823222",
+                    "notes": "",
+                }
+            ],
+        )
+
+        outcome = coordinator.recognize_receiver("孙先生 18273823222")
+
+        row = outcome.receiver_rows[0]
+        self.assertEqual(row["name"], "")
+        self.assertEqual(row["phone"], "")
+        self.assertEqual(row["full_address"], "")
+        self.assertEqual(row["notes"], "孙先生 18273823222")
+        self.assertIn("未返回有效收件人信息", outcome.warnings[0])

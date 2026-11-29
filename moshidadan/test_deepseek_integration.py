@@ -65,6 +65,8 @@ class DeepSeekIntegrationTest(unittest.TestCase):
         app = main_mod.App.__new__(main_mod.App)
         app._row_data = []
         app._frame = mock.Mock()
+        app._sender_mgr = mock.Mock()
+        app._sender_mgr.get_selected_sender_fields.return_value = {}
         app._merge_fields = mock.Mock(side_effect=lambda row, sender: {"name": row["name"], "sender": sender})
         app._append_row = mock.Mock()
         outcome = RecognitionOutcome(
@@ -136,3 +138,88 @@ class PackagingLayoutTest(unittest.TestCase):
         self.assertTrue(content.startswith("@echo off"))
         self.assertIn("\r\n", raw.decode("utf-8"))
         self.assertTrue(content.rstrip().endswith("pause"))
+
+
+    def test_mixed_outcome_status_uses_needs_review_wording(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._row_data = []
+        app._frame = mock.Mock()
+        app._merge_fields = mock.Mock(return_value={"name": ""})
+        app._append_row = mock.Mock()
+        outcome = RecognitionOutcome(
+            sender_fields={},
+            receiver_rows=[{"name": ""}],
+            source="mixed",
+            warnings=["DeepSeek 未返回有效收件人信息，原文已放入备注"],
+        )
+
+        app._apply_recognition_outcome("auto", outcome)
+
+        status = app._frame.set_status.call_args.args[0]
+        self.assertIn("需要核对", status)
+        self.assertNotIn("本地兜底", status)
+
+
+    def test_error_outcome_does_not_clear_manual_text(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._row_data = []
+        app._frame = mock.Mock()
+        outcome = RecognitionOutcome(
+            sender_fields={},
+            receiver_rows=[],
+            source="error",
+            warnings=["DeepSeek 识别失败，未使用本地兜底"],
+        )
+
+        app._apply_recognition_outcome("manual", outcome)
+
+        app._frame.clear_receiver_text.assert_not_called()
+        self.assertIn("未使用本地兜底", app._frame.set_status.call_args.args[0])
+
+    def test_worker_error_does_not_local_fallback_when_deepseek_enabled(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {"deepseek": {"enabled": True}}
+        app._ai_worker = mock.Mock()
+        app._ai_worker.poll_result.side_effect = [
+            ("ai-1", None, RuntimeError("worker failed")),
+            None,
+        ]
+        app._pending_ai_jobs = {"ai-1": {"kind": "manual", "receiver_text": "李四 13900139000 上海市"}}
+        app._apply_local_fallback = mock.Mock()
+        app._apply_recognition_outcome = mock.Mock()
+        app._frame = mock.Mock()
+        app._frame.winfo_exists.return_value = False
+
+        app._poll_ai_results()
+
+        app._apply_local_fallback.assert_not_called()
+        self.assertIn("未使用本地兜底", app._frame.set_status.call_args.args[0])
+
+
+    def test_connection_test_uses_current_dialog_config(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {"deepseek": {"api_key_enc": "old-user-key", "model": "old-model"}}
+        app._master_key = b"8" * 32
+        app._secret_manager = mock.Mock()
+        app._secret_manager.resolve.return_value = mock.Mock(value="sk-old-user")
+        app._create_deepseek_client = mock.Mock(return_value=mock.Mock(chat_json=lambda a, b: {}))
+        current_config = {"deepseek": {"api_key_enc": "", "model": "new-model"}}
+
+        with mock.patch.object(main_mod, "SecretManager") as secret_cls, \
+                mock.patch.object(main_mod, "resource_path", return_value="builtin.json"):
+            secret_cls.return_value.resolve.return_value = mock.Mock(value="sk-built-in")
+            app._test_deepseek_connection(current_config, "")
+
+        secret_cls.assert_called_once_with(current_config, "builtin.json", app._master_key)
+        app._create_deepseek_client.assert_called_once_with("sk-built-in", current_config)
+        app._secret_manager.resolve.assert_not_called()
+
+
+    def test_deepseek_client_defaults_disable_thinking_and_use_flash(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {"deepseek": {}}
+        with mock.patch.object(main_mod, "DeepSeekClient") as client_cls:
+            app._create_deepseek_client("sk-1234567890")
+        kwargs = client_cls.call_args.kwargs
+        self.assertEqual(kwargs["model"], "deepseek-flash")
+        self.assertFalse(kwargs["thinking_enabled"])

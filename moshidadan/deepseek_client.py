@@ -46,6 +46,8 @@ class DeepSeekClient:
         self._max_retries = max(0, int(max_retries))
         if not self._api_key:
             raise ValueError("api_key 不能为空")
+        if len(self._api_key) <= 8 or not self._api_key.startswith("sk-"):
+            raise ValueError("DeepSeek API Key 格式无效，应以 sk- 开头")
         if not self._base_url.startswith("https://"):
             raise ValueError("base_url 必须使用 HTTPS")
 

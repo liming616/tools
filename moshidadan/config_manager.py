@@ -47,7 +47,7 @@ DEEPSEEK_DEFAULT_CONFIG = {
     "key_version": "v1",
     "base_url": "https://api.deepseek.com",
     "model": "deepseek-flash",
-    "thinking_enabled": True,
+    "thinking_enabled": False,
     "timeout_seconds": 25,
     "max_retries": 1,
     "cooldown_seconds": 60,

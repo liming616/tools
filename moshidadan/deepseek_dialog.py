@@ -30,7 +30,7 @@ class DeepSeekConfigDialog(tk.Toplevel):
         self._enabled_var = tk.BooleanVar(value=bool(cfg.get("enabled", True)))
         self._model_var = tk.StringVar(value=cfg.get("model", "deepseek-flash"))
         self._thinking_var = tk.BooleanVar(
-            value=bool(cfg.get("thinking_enabled", True))
+            value=bool(cfg.get("thinking_enabled", False))
         )
         self._timeout_var = tk.StringVar(value=str(cfg.get("timeout_seconds", 25)))
         self._key_var = tk.StringVar(value="")
@@ -158,6 +158,5 @@ class DeepSeekConfigDialog(tk.Toplevel):
             self._test_connection(self._config, self._key_var.get().strip())
             messagebox.showinfo("测试成功", "DeepSeek 配置可用", parent=self)
         except Exception as exc:
-            messagebox.showwarning(
-                "测试失败", type(exc).__name__, parent=self
-            )
+            message = str(exc).strip() or type(exc).__name__
+            messagebox.showwarning("测试失败", message, parent=self)

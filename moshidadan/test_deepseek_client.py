@@ -22,6 +22,12 @@ def _response(payload):
 
 
 class DeepSeekClientTest(unittest.TestCase):
+    def test_rejects_invalid_key_format_before_network(self):
+        with mock.patch("deepseek_client.urlopen") as urlopen:
+            with self.assertRaises(ValueError):
+                DeepSeekClient("xx", "https://api.deepseek.com", "deepseek-flash", True)
+        urlopen.assert_not_called()
+
     def test_chat_json_sends_json_mode_and_returns_dict(self):
         response_body = {
             "choices": [
@@ -32,7 +38,7 @@ class DeepSeekClientTest(unittest.TestCase):
             ]
         }
         client = DeepSeekClient(
-            "sk-test", "https://api.deepseek.com", "deepseek-flash", True
+            "sk-1234567890", "https://api.deepseek.com", "deepseek-flash", True
         )
         with mock.patch(
             "deepseek_client.urlopen", return_value=_response(response_body)
@@ -56,7 +62,7 @@ class DeepSeekClientTest(unittest.TestCase):
             ]
         }
         client = DeepSeekClient(
-            "sk-test", "https://api.deepseek.com", "deepseek-flash", True
+            "sk-1234567890", "https://api.deepseek.com", "deepseek-flash", True
         )
         with mock.patch("deepseek_client.urlopen", return_value=_response(response_body)):
             with self.assertRaises(DeepSeekResponseError):
@@ -82,7 +88,7 @@ class DeepSeekClientTest(unittest.TestCase):
             "https://api.deepseek.com", 503, "Unavailable", {}, io.BytesIO(b"")
         )
         client = DeepSeekClient(
-            "sk-test",
+            "sk-1234567890",
             "https://api.deepseek.com",
             "deepseek-flash",
             True,
