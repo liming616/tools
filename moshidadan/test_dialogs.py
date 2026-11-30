@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+import tkinter as tk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -58,9 +59,28 @@ class DialogContextTest(unittest.TestCase):
             "物品类型": _FakeVar("文件"),
             "温层": _FakeVar("冷藏(0-4℃)"),
         }
+        dialog._recognize_item_count_var = _FakeVar(True)
         fields = dialog.collect_default_fields()
         self.assertEqual(fields["sender_name"], "默认公司")
         self.assertEqual(fields["temperature_layer"], "冷藏(0-4℃)")
+        self.assertTrue(fields["recognize_item_count"])
+
+    def test_item_count_recognition_defaults_to_disabled(self):
+        """旧配置未保存开关时，件数识别默认关闭。"""
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            dialog = SenderConfigDialog(
+                root,
+                {},
+                {"default_sender": {}},
+                "JD_MONTHLY",
+                None,
+            )
+            self.assertFalse(dialog._recognize_item_count_var.get())
+            dialog.destroy()
+        finally:
+            root.destroy()
 
     def test_validate_default_fields_requires_required_fields(self):
         dialog = SenderConfigDialog.__new__(SenderConfigDialog)
@@ -158,6 +178,7 @@ class DialogContextTest(unittest.TestCase):
             "温层": _FakeVar(""),
         }
         dialog._strategy_var = _FakeVar("")
+        dialog._recognize_item_count_var = _FakeVar(False)
         dialog._config = {}
         dialog._on_save = mock.Mock()
         dialog.destroy = mock.Mock()

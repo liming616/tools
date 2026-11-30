@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from recognition import (
+    extract_item_count,
     normalize_multiline_text,
     normalize_text,
     recognize_line,
@@ -57,6 +58,33 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(fields["items_text"], "")
         self.assertIn("苹果x2", fields["notes"])
         self.assertIn("周末配送", fields["notes"])
+
+    def test_explicit_total_item_count_wins_over_item_sum(self):
+        self.assertEqual(
+            extract_item_count("共2件 苹果x2 香蕉x3"),
+            "2",
+        )
+
+    def test_item_count_sums_explicit_item_quantities(self):
+        self.assertEqual(
+            extract_item_count("苹果x2 香蕉x3"),
+            "5",
+        )
+
+    def test_item_count_supports_chinese_quantities(self):
+        self.assertEqual(
+            extract_item_count("大桃两箱 梨三箱"),
+            "5",
+        )
+
+    def test_item_count_does_not_count_unquantified_items(self):
+        self.assertEqual(extract_item_count("苹果 香蕉"), "")
+
+    def test_recognize_line_returns_item_count(self):
+        fields = recognize_line(
+            "张三 13800138000 北京市朝阳区xx路1号 苹果x2 香蕉x3"
+        )
+        self.assertEqual(fields["item_count"], "5")
 
     def test_product_and_explicit_note_are_not_duplicated(self):
         """商品标签同时吞入备注时，最终备注只能保留一次。"""

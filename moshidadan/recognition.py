@@ -3,9 +3,20 @@
 import re
 
 from address_parser import parse_address_safe
-from parser import parse_order_safe
+from parser import _cn_num_to_int, parse_order_safe
 
 _WHITESPACE_RE = re.compile(r"\s+")
+_MEASURE_WORDS = "件个盒箱套双条瓶袋包斤公斤千克吨把只本台部支张块颗粒"
+_CN_NUM_CHARS = "零〇一二两三四五六七八九十百千万"
+_EXPLICIT_TOTAL_RE = re.compile(
+    r"(?:总件数|总共|共计|合计|总计|共)\s*[：:]?\s*"
+    r"(\d+|[" + _CN_NUM_CHARS + r"]+)\s*"
+    r"[" + _MEASURE_WORDS + r"]?"
+)
+_ITEM_QTY_RE = re.compile(
+    r"(?:[xX*×]\s*(\d+)|(\d+)\s*[" + _MEASURE_WORDS + r"]|"
+    r"([" + _CN_NUM_CHARS + r"]+)\s*[" + _MEASURE_WORDS + r"])"
+)
 
 
 def normalize_text(text: str) -> str:
@@ -37,10 +48,41 @@ def recognize_line(line: str) -> dict:
         "delivery_product": "",
         "temperature_layer": "",
         "payment_method": "",
-        "item_count": "",
+        "item_count": extract_item_count(line),
         "notes": merge_note_fragments(parsed.notes, *raw_item_texts),
     }
     return fields
+
+
+def extract_item_count(text: str) -> str:
+    """提取总件数：明确总数优先，否则累加显式商品数量。"""
+    value = str(text or "")
+    explicit_values = []
+    for match in _EXPLICIT_TOTAL_RE.finditer(value):
+        count = _parse_count_value(match.group(1))
+        if count is not None and count > 0:
+            explicit_values.append(count)
+    if explicit_values:
+        unique_values = set(explicit_values)
+        return str(explicit_values[0]) if len(unique_values) == 1 else ""
+
+    total = 0
+    for match in _ITEM_QTY_RE.finditer(value):
+        raw_count = match.group(1) or match.group(2) or match.group(3) or ""
+        count = _parse_count_value(raw_count)
+        if count is not None and count > 0:
+            total += count
+    return str(total) if total > 0 else ""
+
+
+def _parse_count_value(raw_count: str):
+    """把阿拉伯数字或中文数字转为正整数。"""
+    value = str(raw_count or "").strip()
+    if not value:
+        return None
+    if value.isdigit():
+        return int(value)
+    return _cn_num_to_int(value)
 
 
 def recognize_batch(text: str) -> list:

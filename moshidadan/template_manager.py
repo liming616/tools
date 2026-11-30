@@ -380,7 +380,7 @@ def empty_fields_dict() -> dict:
         "district": "", "township": "", "road": "", "community": "",
         "building": "", "unit": "", "room": "",
         "full_address": "", "full_detail": "",
-        "items": [], "items_text": "", "delivery_product": "",
+        "items": [], "items_text": "", "item_count": "", "delivery_product": "",
         "weight": "",
         "temperature_layer": "", "notes": "", "raw": "",
         "company": "", "qq": "",

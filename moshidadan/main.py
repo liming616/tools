@@ -148,6 +148,10 @@ class App:
         default_sender = self._config.get("default_sender") or {}
         merged["items"] = []
         merged["items_text"] = str(default_sender.get("items_text") or "").strip()
+        if not bool(default_sender.get("recognize_item_count", False)):
+            merged["item_count"] = ""
+        else:
+            merged["item_count"] = str(merged.get("item_count") or "").strip()
         return merged
 
     # ---------- 列表 ----------

@@ -357,6 +357,25 @@ class RecognitionCoordinatorTest(unittest.TestCase):
             ],
         )
 
+    def test_deepseek_receiver_gets_item_count_from_source_text(self):
+        """DeepSeek 模式也使用同一规则回填总件数。"""
+        payload = self._payload()
+        payload["receivers"][0]["full_address"] = "上海市浦东新区"
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(payload),
+            lambda text: {},
+            lambda text: [{}],
+        )
+
+        outcome = coordinator.recognize_pair(
+            "王五 13700137000 北京市朝阳区",
+            "李四 13900139000 上海市浦东新区 苹果x2 香蕉x3",
+        )
+
+        self.assertEqual(outcome.receiver_rows[0]["item_count"], "5")
+
     def test_ungrounded_ai_address_is_left_empty_instead_of_local_fallback(self):
         payload = self._payload()
         payload["receivers"][0]["full_address"] = "上海市浦东新区xx路2号"

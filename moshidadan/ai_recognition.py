@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from address_parser import parse_address_safe
 from deepseek_client import DeepSeekResponseError
+from recognition import extract_item_count
 from source_consistency import is_grounded_value
 
 SYSTEM_PROMPT = """
@@ -188,6 +189,7 @@ class RecognitionCoordinator:
                     "district": "",
                     "items": [],
                     "items_text": "",
+                    "item_count": extract_item_count(line),
                     "notes": line,
                 }
             )
@@ -351,6 +353,7 @@ class RecognitionCoordinator:
             "district": parsed.district or "",
             "items": [],
             "items_text": "",
+            "item_count": extract_item_count(source_text),
             "notes": notes,
         }
         return row, warnings

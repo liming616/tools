@@ -34,6 +34,9 @@ class SenderConfigDialog(tk.Toplevel):
         self.grab_set()
 
         default = self._config.get("default_sender") or {}
+        self._recognize_item_count_var = tk.BooleanVar(
+            value=bool(default.get("recognize_item_count", False))
+        )
         self._default_vars = {
             "寄件人姓名": tk.StringVar(value=default.get("sender_name", "")),
             "寄件人手机": tk.StringVar(value=default.get("sender_phone", "")),
@@ -67,6 +70,11 @@ class SenderConfigDialog(tk.Toplevel):
             ttk.Entry(basics, textvariable=self._default_vars[key], width=24).grid(
                 row=row, column=col * 2 + 1, sticky="ew", padx=(0, 12), pady=4
             )
+        ttk.Checkbutton(
+            basics,
+            text="识别件数",
+            variable=self._recognize_item_count_var,
+        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 2))
         basics.grid_columnconfigure(1, weight=1)
         basics.grid_columnconfigure(3, weight=1)
 
@@ -127,6 +135,9 @@ class SenderConfigDialog(tk.Toplevel):
             "sender_address": self._default_vars["寄件人地址"].get().strip(),
             "items_text": self._default_vars["物品类型"].get().strip(),
             "temperature_layer": self._default_vars["温层"].get().strip(),
+            "recognize_item_count": bool(
+                self._recognize_item_count_var.get()
+            ),
         }
 
     @staticmethod

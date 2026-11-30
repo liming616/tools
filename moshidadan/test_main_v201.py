@@ -627,6 +627,12 @@ class MainV201Test(unittest.TestCase):
 
         self.assertEqual(empty_fields_dict()["weight"], "")
 
+    def test_empty_fields_contains_item_count(self):
+        """空字段模型应包含 item_count，供识别、列表和导出共用。"""
+        from template_manager import empty_fields_dict
+
+        self.assertEqual(empty_fields_dict()["item_count"], "")
+
     def test_official_merge_fields_applies_weight_and_payment_defaults(self):
         """京东散单识别空值时应补充重量和支付方式默认值。"""
         app = main_mod.App.__new__(main_mod.App)
@@ -864,6 +870,48 @@ class MainV201Test(unittest.TestCase):
         self.assertEqual(fields["items"], [])
         self.assertEqual(fields["items_text"], "文件")
         self.assertEqual(fields["notes"], "苹果x2; 周末配送")
+
+    def test_merge_fields_clears_item_count_when_recognition_disabled(self):
+        """未勾选识别件数时，即使解析器返回件数也不得回填。"""
+        app = main_mod.App.__new__(main_mod.App)
+        app._app_config = {}
+        app._config = {
+            "default_sender": {
+                "items_text": "文件",
+                "recognize_item_count": False,
+            }
+        }
+        app._template_key = "JD_MONTHLY"
+        app._sender_mgr = mock.Mock()
+        app._sender_mgr.get_selected_sender_fields.return_value = {}
+        app._sender_mgr.get_temperature_layer.return_value = ""
+        app._sender_mgr.get_payment_method.return_value = ""
+        app._sender_mgr.get_selected_strategy_id.return_value = ""
+
+        fields = app._merge_fields({"name": "张三", "item_count": "5"})
+
+        self.assertEqual(fields["item_count"], "")
+
+    def test_merge_fields_keeps_item_count_when_recognition_enabled(self):
+        """勾选识别件数时，应保留已经识别的总件数。"""
+        app = main_mod.App.__new__(main_mod.App)
+        app._app_config = {}
+        app._config = {
+            "default_sender": {
+                "items_text": "文件",
+                "recognize_item_count": True,
+            }
+        }
+        app._template_key = "JD_MONTHLY"
+        app._sender_mgr = mock.Mock()
+        app._sender_mgr.get_selected_sender_fields.return_value = {}
+        app._sender_mgr.get_temperature_layer.return_value = ""
+        app._sender_mgr.get_payment_method.return_value = ""
+        app._sender_mgr.get_selected_strategy_id.return_value = ""
+
+        fields = app._merge_fields({"name": "张三", "item_count": "5"})
+
+        self.assertEqual(fields["item_count"], "5")
 
     def test_auto_recognize_uses_configured_item_type(self):
         """自动识别应把商品归备注并使用配置物品类型。"""
