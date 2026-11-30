@@ -282,6 +282,7 @@ class AppFrame(tk.Tk):
         # 记录用户最后进入的文本框，供剪贴板内容焦点路由
         self._receiver_text.bind("<FocusIn>", lambda e: self._mark_focus_target("receiver"))
         self._receiver_text.bind("<Button-1>", lambda e: self._mark_focus_target("receiver"))
+        self._receiver_text.bind("<<Paste>>", self._on_receiver_paste)
 
     def _build_table(self, parent: ttk.Frame) -> None:
         """构建列表展示区（表头随模板切换）。"""
@@ -748,3 +749,22 @@ class AppFrame(tk.Tk):
         self._auto_var.set(enabled)
         self._refresh_toggle_style(self._auto_btn, enabled)
         self._config["auto_recognize"] = enabled
+
+    def _on_receiver_paste(self, event=None):
+        """粘贴收件人文本时仅将本次粘贴内容折叠为单行。"""
+        try:
+            text = self.clipboard_get()
+        except tk.TclError:
+            return "break"
+        normalized = self._single_line(text)
+        if not normalized:
+            return "break"
+        try:
+            selection = self._receiver_text.tag_ranges("sel")
+            if selection:
+                self._receiver_text.delete(selection[0], selection[1])
+            self._receiver_text.insert("insert", normalized)
+            self._receiver_text.see("insert")
+        except tk.TclError:
+            pass
+        return "break"

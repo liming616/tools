@@ -196,6 +196,32 @@ class AppFrameLogicTest(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_receiver_paste_collapses_multiline_but_keeps_existing_lines(self):
+        """收件框直接粘贴时，只折叠本次粘贴内容并保留已有手动换行。"""
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            receiver_text = tk.Text(root)
+            receiver_text.insert("1.0", "李四 13900139000 上海市\n")
+            receiver_text.mark_set("insert", "end-1c")
+
+            frame = AppFrame.__new__(AppFrame)
+            frame._receiver_text = receiver_text
+            frame.clipboard_get = mock.Mock(
+                return_value="张三\n13800138000\n北京市朝阳区xx路1号"
+            )
+
+            result = frame._on_receiver_paste()
+
+            self.assertEqual(result, "break")
+            self.assertEqual(
+                receiver_text.get("1.0", "end-1c"),
+                "李四 13900139000 上海市\n"
+                "张三 13800138000 北京市朝阳区xx路1号",
+            )
+        finally:
+            root.destroy()
+
     def test_sender_text_height_is_half_receiver_text_height(self):
         """回归：寄件文本框高度应为 3 行，收件文本框仍保持 6 行。"""
         root = tk.Tk()

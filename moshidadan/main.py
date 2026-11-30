@@ -26,7 +26,6 @@ from template_manager import (
     flatten_export_fields, empty_fields_dict,
 )
 from recognition import (
-    normalize_multiline_text,
     normalize_text,
     recognize_batch,
     recognize_line,
@@ -210,7 +209,7 @@ class App:
 
     def handle_clipboard_text(self, text):
         """剪贴板新文本：寄件框焦点优先，其次自动识别，再按其他焦点路由。"""
-        normalized = normalize_multiline_text(text)
+        normalized = normalize_text(text)
         if not normalized:
             return
         target = self._frame.get_focus_target()

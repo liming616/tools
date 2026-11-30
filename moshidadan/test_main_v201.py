@@ -316,6 +316,62 @@ class MainV201Test(unittest.TestCase):
         self.assertEqual(len(app._row_data), 1)
 
 
+    def test_clipboard_with_auto_recognize_off_appends_single_line(self):
+        """自动识别关闭时，多行剪贴板内容应折叠为一行后追加。"""
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = False
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+
+        app.handle_clipboard_text(
+            "张三 13800138000\r\n\r\n北京市朝阳区xx路1号 "
+        )
+
+        app._frame.append_receiver.assert_called_once_with(
+            "张三 13800138000 北京市朝阳区xx路1号"
+        )
+
+    def test_local_auto_recognize_receives_single_line_from_clipboard(self):
+        """本地自动识别应把多行剪贴板作为一条收件人处理。"""
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = True
+        app._config = self._complete_sender_config()
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+        app._frame.get_sender_text.return_value = ""
+        app._recognition_config_ready = mock.Mock(return_value=True)
+        app._resolve_current_recognition_sender_fields = mock.Mock(return_value={})
+        app._merge_fields = mock.Mock(return_value={"name": "张三"})
+        app._append_row = mock.Mock()
+
+        with mock.patch.object(
+            main_mod, "recognize_batch", return_value=[{"name": "张三"}]
+        ) as recognize_batch:
+            app.handle_clipboard_text(
+                "张三 13800138000\n北京市朝阳区xx路1号"
+            )
+
+        recognize_batch.assert_called_once_with(
+            "张三 13800138000 北京市朝阳区xx路1号"
+        )
+        app._append_row.assert_called_once_with({"name": "张三"})
+
+    def test_manual_receiver_lines_are_preserved_for_text_recognition(self):
+        """手动换行仍应作为多个收件人的分隔符传给文本识别。"""
+        app = self._make_recognize_app()
+        receiver_text = (
+            "张三 13800138000 北京市朝阳区xx路1号\n"
+            "李四 13900139000 上海市浦东新区yy路2号"
+        )
+        app._frame.get_receiver_text.return_value = receiver_text
+
+        with mock.patch.object(
+            main_mod, "recognize_batch", return_value=[{"name": "张三"}]
+        ) as recognize_batch:
+            app._on_recognize()
+
+        recognize_batch.assert_called_once_with(receiver_text)
+
     def test_auto_recognize_takes_priority_over_receiver_focus(self):
         """回归：自动识别开启时，收件框焦点不应拦截剪辑板文本。"""
         app = main_mod.App.__new__(main_mod.App)

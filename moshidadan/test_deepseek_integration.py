@@ -102,7 +102,7 @@ class PackagingLayoutTest(unittest.TestCase):
             )
 
 
-    def test_auto_multiline_receiver_preserves_lines_for_deepseek(self):
+    def test_auto_multiline_clipboard_becomes_single_deepseek_receiver(self):
         app = main_mod.App.__new__(main_mod.App)
         app._auto_recognize = True
         app._config = {"deepseek": {"enabled": True}}
@@ -120,7 +120,7 @@ class PackagingLayoutTest(unittest.TestCase):
         app._submit_ai_job.assert_called_once_with(
             "auto",
             "王五 13700137000 北京市",
-            "张三 13800138000 北京市朝阳区xx路1号\n李四 13900139000 上海市浦东新区yy路2号",
+            "张三 13800138000 北京市朝阳区xx路1号 李四 13900139000 上海市浦东新区yy路2号",
         )
 
 
