@@ -32,11 +32,24 @@ class DeepSeekConfigDialog(tk.Toplevel):
         self._timeout_var = tk.StringVar(value=str(cfg.get("timeout_seconds", 25)))
         self._key_var = tk.StringVar(value="")
         self._show_key_var = tk.BooleanVar(value=False)
+        self._enabled_check_text = tk.StringVar(
+            value=self._check_text(
+                "启用 DeepSeek 优先识别",
+                self._enabled_var.get(),
+            )
+        )
+        self._show_key_check_text = tk.StringVar(
+            value=self._check_text("显示 API Key", self._show_key_var.get())
+        )
+        self._enabled_var.trace_add("write", self._sync_enabled_check_text)
+        self._show_key_var.trace_add("write", self._sync_show_key_check_text)
+        self._configure_check_style()
 
         ttk.Checkbutton(
             container,
-            text="启用 DeepSeek 优先识别",
+            textvariable=self._enabled_check_text,
             variable=self._enabled_var,
+            style="DeepSeekCheck.TCheckbutton",
         ).pack(anchor="w", pady=4)
 
         source = "用户自定义 Key" if cfg.get("api_key_enc") else "内置 Key 或未配置"
@@ -54,8 +67,9 @@ class DeepSeekConfigDialog(tk.Toplevel):
         self._key_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         ttk.Checkbutton(
             key_row,
-            text="显示",
+            textvariable=self._show_key_check_text,
             variable=self._show_key_var,
+            style="DeepSeekCheck.TCheckbutton",
             command=self._toggle_key_visibility,
         ).pack(side=tk.LEFT, padx=(8, 0))
 
@@ -151,3 +165,46 @@ class DeepSeekConfigDialog(tk.Toplevel):
         except Exception as exc:
             message = str(exc).strip() or type(exc).__name__
             messagebox.showwarning("测试失败", message, parent=self)
+
+    @staticmethod
+    def _check_text(label, enabled):
+        """生成 DeepSeek 复选框的方框或对钩文字。"""
+        return ("√ " if bool(enabled) else "□ ") + str(label)
+
+    def _sync_enabled_check_text(self, *_args):
+        """同步启用 DeepSeek 复选框标记。"""
+        self._enabled_check_text.set(
+            self._check_text(
+                "启用 DeepSeek 优先识别",
+                self._enabled_var.get(),
+            )
+        )
+
+    def _sync_show_key_check_text(self, *_args):
+        """同步显示 API Key 复选框标记。"""
+        self._show_key_check_text.set(
+            self._check_text("显示 API Key", self._show_key_var.get())
+        )
+
+    def _configure_check_style(self):
+        """移除主题默认指示器，使用统一方框和对钩。"""
+        style = ttk.Style(self)
+        style.layout(
+            "DeepSeekCheck.TCheckbutton",
+            [
+                (
+                    "Checkbutton.padding",
+                    {
+                        "sticky": "w",
+                        "children": [
+                            ("Checkbutton.label", {"sticky": "w"}),
+                        ],
+                    },
+                )
+            ],
+        )
+        style.configure("DeepSeekCheck.TCheckbutton", padding=0)
+        style.map(
+            "DeepSeekCheck.TCheckbutton",
+            background=[("active", "#F3F3F3")],
+        )
