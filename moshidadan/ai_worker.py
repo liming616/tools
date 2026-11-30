@@ -6,8 +6,10 @@ import threading
 class AiRecognitionWorker:
     """串行执行识别回调，并通过线程安全队列返回结果。"""
 
-    def __init__(self, recognize_callback):
+    def __init__(self, recognize_callback, warmup_callback=None):
         self._recognize_callback = recognize_callback
+        self._warmup_callback = warmup_callback
+        self._warmup_done = False
         self._requests = queue.Queue()
         self._results = queue.Queue()
         self._running = False
@@ -50,7 +52,13 @@ class AiRecognitionWorker:
             self._thread = None
 
     def _loop(self) -> None:
-        """按提交顺序处理请求。"""
+        """启动后预热连接，再按提交顺序处理请求。"""
+        if self._warmup_callback is not None and not self._warmup_done:
+            self._warmup_done = True
+            try:
+                self._warmup_callback()
+            except Exception:
+                pass
         while self._running:
             try:
                 request_id, sender_text, receiver_text = self._requests.get(timeout=0.1)

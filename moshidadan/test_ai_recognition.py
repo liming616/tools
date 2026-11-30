@@ -212,6 +212,81 @@ class RecognitionCoordinatorTest(unittest.TestCase):
         self.assertEqual(outcome.receiver_rows[0]["name"], "本地李四")
         local_receiver.assert_called_once()
 
+    def test_coordinator_reuses_client_for_same_api_key(self):
+        factory = mock.Mock(return_value=FakeClient(self._payload()))
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            factory,
+            lambda text: {},
+            lambda text: [{}],
+        )
+
+        coordinator.recognize_receiver("李四 13900139000 上海市浦东新区")
+        coordinator.recognize_receiver("王五 13800138000 北京市朝阳区")
+
+        self.assertEqual(factory.call_count, 1)
+
+    def test_coordinator_rebuilds_client_when_api_key_changes(self):
+        factory = mock.Mock(return_value=FakeClient(self._payload()))
+        secret_manager = mock.Mock()
+        secret_manager.resolve.side_effect = [
+            ApiKeyResolution("sk-first", "user", ""),
+            ApiKeyResolution("sk-second", "user", ""),
+        ]
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            secret_manager,
+            factory,
+            lambda text: {},
+            lambda text: [{}],
+        )
+
+        coordinator.recognize_receiver("李四 13900139000 上海市浦东新区")
+        coordinator.recognize_receiver("李四 13900139000 上海市浦东新区")
+
+        self.assertEqual(factory.call_count, 2)
+
+    def test_prewarm_uses_the_client_cached_for_recognition(self):
+        client = mock.Mock()
+        client.chat_json.return_value = self._payload()
+        factory = mock.Mock(return_value=client)
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            factory,
+            lambda text: {},
+            lambda text: [{}],
+        )
+
+        coordinator.prewarm()
+        coordinator.recognize_receiver("李四 13900139000 上海市浦东新区")
+
+        client.prewarm.assert_called_once_with()
+        client.chat_json.assert_called_once()
+        self.assertEqual(factory.call_count, 1)
+
+    def test_prewarm_failure_does_not_block_recognition(self):
+        client = mock.Mock()
+        client.prewarm.side_effect = OSError("offline")
+        client.chat_json.return_value = self._payload()
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            mock.Mock(return_value=client),
+            lambda text: {},
+            lambda text: [{}],
+        )
+
+        coordinator.prewarm()
+        outcome = coordinator.recognize_pair(
+            "王五 13700137000 北京市朝阳区",
+            "李四 13900139000 上海市浦东新区",
+        )
+
+        self.assertEqual(outcome.source, "deepseek")
+        client.chat_json.assert_called_once()
+
 
     def test_multiline_input_returns_one_row_per_line(self):
         payload = {

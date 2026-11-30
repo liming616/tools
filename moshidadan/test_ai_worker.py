@@ -16,6 +16,35 @@ def _wait_result(worker, timeout=2):
 
 
 class AiWorkerTest(unittest.TestCase):
+    def test_prewarm_runs_once_before_recognition(self):
+        events = []
+        worker = AiRecognitionWorker(
+            lambda sender, receiver: events.append("recognize") or {},
+            warmup_callback=lambda: events.append("prewarm"),
+        )
+        worker.start()
+        try:
+            worker.submit("req-1", "", "张三 13800138000")
+            result = _wait_result(worker)
+        finally:
+            worker.stop()
+        self.assertIsNotNone(result)
+        self.assertEqual(events[:2], ["prewarm", "recognize"])
+
+    def test_prewarm_failure_does_not_stop_worker(self):
+        worker = AiRecognitionWorker(
+            lambda sender, receiver: {"receiver": receiver},
+            warmup_callback=lambda: (_ for _ in ()).throw(OSError("offline")),
+        )
+        worker.start()
+        try:
+            worker.submit("req-1", "", "张三 13800138000")
+            result = _wait_result(worker)
+        finally:
+            worker.stop()
+        self.assertIsNotNone(result)
+        self.assertEqual(result[1]["receiver"], "张三 13800138000")
+
     def test_submit_returns_result_without_blocking_caller(self):
         worker = AiRecognitionWorker(lambda sender, receiver: {"receiver": receiver})
         worker.start()

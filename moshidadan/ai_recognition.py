@@ -114,6 +114,8 @@ class RecognitionCoordinator:
         self._local_sender_parser = local_sender_parser
         self._local_receiver_parser = local_receiver_parser
         self._cooldown_until = 0.0
+        self._cached_client = None
+        self._cached_api_key = ""
 
     def recognize_pair(self, sender_text: str, receiver_text: str) -> RecognitionOutcome:
         """DeepSeek 启用时独占识别；未启用时才调用本地识别。"""
@@ -149,7 +151,7 @@ class RecognitionCoordinator:
             line for line in str(receiver_text or "").splitlines() if line.strip()
         ]
         try:
-            client = self._client_factory(resolution.value)
+            client = self._get_client(resolution.value)
             payload = client.chat_json(
                 SYSTEM_PROMPT,
                 build_user_content(sender_text, receiver_text),
@@ -194,6 +196,42 @@ class RecognitionCoordinator:
     def recognize_receiver(self, receiver_text: str) -> RecognitionOutcome:
         """只识别收件人文本。"""
         return self.recognize_pair("", receiver_text)
+
+    def prewarm(self) -> None:
+        """后台预热 DeepSeek TLS 连接，失败不影响正式识别。"""
+        deepseek_config = self._config.get("deepseek", {}) or {}
+        if not deepseek_config.get("enabled", True):
+            return
+        resolution = self._secret_manager.resolve()
+        if not resolution.value:
+            return
+        try:
+            client = self._get_client(resolution.value)
+            prewarm = getattr(client, "prewarm", None)
+            if callable(prewarm):
+                prewarm()
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        """释放缓存客户端及其持久连接。"""
+        client = self._cached_client
+        self._cached_client = None
+        self._cached_api_key = ""
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+
+    def _get_client(self, api_key):
+        """按 API Key 复用客户端，Key 变化时重建。"""
+        if self._cached_client is None or self._cached_api_key != api_key:
+            self.close()
+            self._cached_client = self._client_factory(api_key)
+            self._cached_api_key = api_key
+        return self._cached_client
 
     def _merge_outcome(
         self,

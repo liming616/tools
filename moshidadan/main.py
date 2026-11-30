@@ -474,6 +474,9 @@ class App:
             resource_path("app_secret.generated.json"),
             getattr(self, "_master_key", None),
         )
+        old_coordinator = getattr(self, "_recognition_coordinator", None)
+        if old_coordinator is not None:
+            old_coordinator.close()
         self._recognition_coordinator = RecognitionCoordinator(
             self._config,
             self._secret_manager,
@@ -497,12 +500,20 @@ class App:
             if not api_key:
                 raise RuntimeError(resolution.error or "API Key 未配置")
         client = self._create_deepseek_client(api_key, config)
-        result = client.chat_json(
-            "请严格输出 json：{\"ok\":true}",
-            "{\"test\":true}",
-        )
-        if not isinstance(result, dict):
-            raise RuntimeError("返回格式错误")
+        try:
+            result = client.chat_json(
+                "请严格输出 json：{\"ok\":true}",
+                "{\"test\":true}",
+            )
+            if not isinstance(result, dict):
+                raise RuntimeError("返回格式错误")
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
 
     def _on_save_dir_clicked(self):
         """选择文件保存目录。"""
@@ -586,6 +597,9 @@ class App:
         ai_worker = getattr(self, "_ai_worker", None)
         if ai_worker is not None:
             ai_worker.stop()
+        coordinator = getattr(self, "_recognition_coordinator", None)
+        if coordinator is not None:
+            coordinator.close()
         self._frame.destroy()
 
     # ---------- 字段映射 ----------
@@ -823,7 +837,10 @@ class App:
             self._resolve_text_recognition_sender_fields,
             self._local_recognize_rows,
         )
-        self._ai_worker = AiRecognitionWorker(self._recognize_in_worker)
+        self._ai_worker = AiRecognitionWorker(
+            self._recognize_in_worker,
+            warmup_callback=self._recognition_coordinator.prewarm,
+        )
         self._ai_worker.start()
         self._frame.after(100, self._poll_ai_results)
 
@@ -834,7 +851,7 @@ class App:
             api_key=api_key,
             base_url=cfg.get("base_url", "https://api.deepseek.com"),
             model=cfg.get("model", "deepseek-flash"),
-            thinking_enabled=bool(cfg.get("thinking_enabled", False)),
+            thinking_enabled=False,
             timeout_seconds=int(cfg.get("timeout_seconds", 25)),
             max_retries=int(cfg.get("max_retries", 1)),
         )

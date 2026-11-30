@@ -29,9 +29,6 @@ class DeepSeekConfigDialog(tk.Toplevel):
 
         self._enabled_var = tk.BooleanVar(value=bool(cfg.get("enabled", True)))
         self._model_var = tk.StringVar(value=cfg.get("model", "deepseek-flash"))
-        self._thinking_var = tk.BooleanVar(
-            value=bool(cfg.get("thinking_enabled", False))
-        )
         self._timeout_var = tk.StringVar(value=str(cfg.get("timeout_seconds", 25)))
         self._key_var = tk.StringVar(value="")
         self._show_key_var = tk.BooleanVar(value=False)
@@ -70,12 +67,6 @@ class DeepSeekConfigDialog(tk.Toplevel):
             values=("deepseek-flash", "deepseek-v4-pro"),
         ).pack(fill=tk.X)
 
-        ttk.Checkbutton(
-            container,
-            text="开启思考模式",
-            variable=self._thinking_var,
-        ).pack(anchor="w", pady=8)
-
         ttk.Label(container, text="请求超时（秒）").pack(anchor="w")
         ttk.Entry(container, textvariable=self._timeout_var).pack(fill=tk.X)
 
@@ -105,7 +96,6 @@ class DeepSeekConfigDialog(tk.Toplevel):
         return {
             "enabled": self._enabled_var.get(),
             "model": self._model_var.get().strip(),
-            "thinking_enabled": self._thinking_var.get(),
             "timeout_seconds": int(self._timeout_var.get().strip() or "25"),
             "user_api_key": self._key_var.get().strip(),
         }
@@ -130,6 +120,7 @@ class DeepSeekConfigDialog(tk.Toplevel):
         key = values.pop("user_api_key")
         cfg = self._config.setdefault("deepseek", {})
         cfg.update(values)
+        cfg["thinking_enabled"] = False
         cfg.setdefault("base_url", "https://api.deepseek.com")
         cfg.setdefault("cooldown_seconds", 60)
         cfg.setdefault("max_input_chars", 6000)

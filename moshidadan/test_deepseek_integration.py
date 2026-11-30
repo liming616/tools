@@ -202,7 +202,9 @@ class PackagingLayoutTest(unittest.TestCase):
         app._master_key = b"8" * 32
         app._secret_manager = mock.Mock()
         app._secret_manager.resolve.return_value = mock.Mock(value="sk-old-user")
-        app._create_deepseek_client = mock.Mock(return_value=mock.Mock(chat_json=lambda a, b: {}))
+        client = mock.Mock()
+        client.chat_json.return_value = {}
+        app._create_deepseek_client = mock.Mock(return_value=client)
         current_config = {"deepseek": {"api_key_enc": "", "model": "new-model"}}
 
         with mock.patch.object(main_mod, "SecretManager") as secret_cls, \
@@ -213,11 +215,12 @@ class PackagingLayoutTest(unittest.TestCase):
         secret_cls.assert_called_once_with(current_config, "builtin.json", app._master_key)
         app._create_deepseek_client.assert_called_once_with("sk-built-in", current_config)
         app._secret_manager.resolve.assert_not_called()
+        client.close.assert_called_once_with()
 
 
     def test_deepseek_client_defaults_disable_thinking_and_use_flash(self):
         app = main_mod.App.__new__(main_mod.App)
-        app._config = {"deepseek": {}}
+        app._config = {"deepseek": {"thinking_enabled": True}}
         with mock.patch.object(main_mod, "DeepSeekClient") as client_cls:
             app._create_deepseek_client("sk-1234567890")
         kwargs = client_cls.call_args.kwargs
