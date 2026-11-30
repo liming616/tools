@@ -37,6 +37,15 @@ class SenderConfigDialog(tk.Toplevel):
         self._recognize_item_count_var = tk.BooleanVar(
             value=bool(default.get("recognize_item_count", False))
         )
+        self._recognize_item_count_text = tk.StringVar(
+            value=self._item_count_check_text(
+                self._recognize_item_count_var.get()
+            )
+        )
+        self._recognize_item_count_var.trace_add(
+            "write",
+            self._sync_item_count_check_text,
+        )
         self._default_vars = {
             "寄件人姓名": tk.StringVar(value=default.get("sender_name", "")),
             "寄件人手机": tk.StringVar(value=default.get("sender_phone", "")),
@@ -70,10 +79,12 @@ class SenderConfigDialog(tk.Toplevel):
             ttk.Entry(basics, textvariable=self._default_vars[key], width=24).grid(
                 row=row, column=col * 2 + 1, sticky="ew", padx=(0, 12), pady=4
             )
+        self._configure_item_count_check_style()
         ttk.Checkbutton(
             basics,
-            text="识别件数",
+            textvariable=self._recognize_item_count_text,
             variable=self._recognize_item_count_var,
+            style="ItemCount.TCheckbutton",
         ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 2))
         basics.grid_columnconfigure(1, weight=1)
         basics.grid_columnconfigure(3, weight=1)
@@ -162,3 +173,37 @@ class SenderConfigDialog(tk.Toplevel):
         saved = str(saved_id or "").strip()
         valid_ids = {str(item.get("id") or "").strip() for item in strategies}
         return saved if saved in valid_ids else ""
+
+    @staticmethod
+    def _item_count_check_text(enabled):
+        """生成识别件数复选框显示文字。"""
+        return "√ 识别件数" if bool(enabled) else "□ 识别件数"
+
+    def _sync_item_count_check_text(self, *_args):
+        """BooleanVar 变化时同步显示对钩或空方框。"""
+        self._recognize_item_count_text.set(
+            self._item_count_check_text(self._recognize_item_count_var.get())
+        )
+
+    def _configure_item_count_check_style(self):
+        """移除主题默认指示器，仅显示自定义方框或对钩。"""
+        style = ttk.Style(self)
+        style.layout(
+            "ItemCount.TCheckbutton",
+            [
+                (
+                    "Checkbutton.padding",
+                    {
+                        "sticky": "w",
+                        "children": [
+                            ("Checkbutton.label", {"sticky": "w"}),
+                        ],
+                    },
+                )
+            ],
+        )
+        style.configure("ItemCount.TCheckbutton", padding=0)
+        style.map(
+            "ItemCount.TCheckbutton",
+            background=[("active", "#F3F3F3")],
+        )

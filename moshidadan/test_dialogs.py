@@ -82,6 +82,47 @@ class DialogContextTest(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_item_count_check_text_uses_square_and_checkmark(self):
+        """未选显示方框，选中显示对钩且不能出现叉号。"""
+        self.assertEqual(
+            SenderConfigDialog._item_count_check_text(False),
+            "□ 识别件数",
+        )
+        self.assertEqual(
+            SenderConfigDialog._item_count_check_text(True),
+            "√ 识别件数",
+        )
+        self.assertNotIn(
+            "×",
+            SenderConfigDialog._item_count_check_text(True),
+        )
+
+    def test_item_count_check_text_updates_with_variable(self):
+        """程序或鼠标切换 BooleanVar 后，显示文字应自动同步。"""
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            dialog = SenderConfigDialog(
+                root,
+                {},
+                {"default_sender": {"recognize_item_count": False}},
+                "JD_MONTHLY",
+                None,
+            )
+            self.assertEqual(
+                dialog._recognize_item_count_text.get(),
+                "□ 识别件数",
+            )
+
+            dialog._recognize_item_count_var.set(True)
+            self.assertEqual(
+                dialog._recognize_item_count_text.get(),
+                "√ 识别件数",
+            )
+            dialog.destroy()
+        finally:
+            root.destroy()
+
     def test_validate_default_fields_requires_required_fields(self):
         dialog = SenderConfigDialog.__new__(SenderConfigDialog)
         fields = {
