@@ -126,16 +126,16 @@ def validate_split_payload(payload: dict, source_text: str) -> dict:
     if len(receivers) > 50:
         raise ValueError("切分结果数量超过上限")
     normalized_source = normalize_consistency_text(source_text)
-    seen = set()
+    returned_counts = {}
     for value in receivers:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("切分片段必须是非空字符串")
         normalized = normalize_consistency_text(value)
         if not normalized or normalized not in normalized_source:
             raise ValueError("切分片段与原文不一致")
-        if normalized in seen:
-            raise ValueError("切分片段不能重复")
-        seen.add(normalized)
+        returned_counts[normalized] = returned_counts.get(normalized, 0) + 1
+        if returned_counts[normalized] > normalized_source.count(normalized):
+            raise ValueError("切分片段返回次数超过原文")
     return payload
 
 
@@ -152,7 +152,7 @@ def validate_smart_ai_payload(payload: dict, source_text: str) -> dict:
     if len(receivers) > 50:
         raise ValueError("receivers 数量超过上限")
     normalized_source = normalize_consistency_text(source_text)
-    seen_sources = set()
+    returned_counts = {}
     for row in receivers:
         if not isinstance(row, dict):
             raise ValueError("receivers 元素必须是对象")
@@ -160,9 +160,9 @@ def validate_smart_ai_payload(payload: dict, source_text: str) -> dict:
         normalized = normalize_consistency_text(source_value)
         if not normalized or normalized not in normalized_source:
             raise ValueError("source_text 与原文不一致")
-        if normalized in seen_sources:
-            raise ValueError("source_text 不能重复")
-        seen_sources.add(normalized)
+        returned_counts[normalized] = returned_counts.get(normalized, 0) + 1
+        if returned_counts[normalized] > normalized_source.count(normalized):
+            raise ValueError("source_text 返回次数超过原文")
         for key in ("name", "phone", "landline", "full_address", "unmatched_text"):
             value = row.get(key, "")
             if value is not None and not isinstance(value, str):
@@ -305,7 +305,7 @@ class RecognitionCoordinator:
             return SplitOutcome(
                 [],
                 "error",
-                ["DeepSeek 切分结构不可信: " + type(exc).__name__],
+                ["DeepSeek 切分结构不可信: " + str(exc)],
             )
         except Exception as exc:
             cooldown = int(deepseek_config.get("cooldown_seconds", 60))
@@ -360,7 +360,7 @@ class RecognitionCoordinator:
                 {},
                 [],
                 "error",
-                ["DeepSeek 智能识别结构不可信: " + type(exc).__name__],
+                ["DeepSeek 智能识别结构不可信: " + str(exc)],
             )
         except Exception as exc:
             cooldown = int(deepseek_config.get("cooldown_seconds", 60))

@@ -28,6 +28,46 @@ class AiRecognitionSchemaTest(unittest.TestCase):
         self.assertTrue(is_order_like("张三 13800138000 北京市朝阳区"))
         self.assertFalse(is_order_like("今天下午开会"))
 
+    def test_smart_payload_allows_duplicate_source_when_original_repeats(self):
+        source = (
+            "张三 13800138000 北京市朝阳区\n"
+            "张三 13800138000 北京市朝阳区"
+        )
+        row = {
+            "source_text": "张三 13800138000 北京市朝阳区",
+            "name": "张三",
+            "phone": "13800138000",
+            "landline": "",
+            "full_address": "北京市朝阳区",
+            "unmatched_text": "",
+            "confidence": 0.9,
+        }
+        payload = {"sender": {}, "receivers": [row, dict(row)]}
+        self.assertEqual(validate_smart_ai_payload(payload, source), payload)
+
+    def test_smart_payload_rejects_duplicate_count_above_original(self):
+        source = "张三 13800138000 北京市朝阳区"
+        row = {
+            "source_text": source,
+            "name": "张三",
+            "phone": "13800138000",
+            "landline": "",
+            "full_address": "北京市朝阳区",
+            "unmatched_text": "",
+            "confidence": 0.9,
+        }
+        with self.assertRaisesRegex(ValueError, "返回次数超过原文"):
+            validate_smart_ai_payload(
+                {"sender": {}, "receivers": [row, dict(row)]},
+                source,
+            )
+
+    def test_split_payload_allows_duplicate_fragment_when_original_repeats(self):
+        fragment = "张三 13800138000 北京市朝阳区"
+        source = fragment + "\n" + fragment
+        payload = {"receivers": [fragment, fragment]}
+        self.assertEqual(validate_split_payload(payload, source), payload)
+
     def test_validate_payload_accepts_valid_structure(self):
         payload = {
             "sender": {"name": "王五"},
@@ -520,6 +560,32 @@ class RecognitionCoordinatorTest(unittest.TestCase):
         row = outcome.receiver_rows[0]
         self.assertEqual(row["item_count"], "5")
         self.assertEqual(row["notes"], "5箱芒果4-6个装")
+
+    def test_smart_validation_error_includes_specific_reason(self):
+        source = "张三 13800138000 北京市朝阳区"
+        row = {
+            "source_text": source,
+            "name": "张三",
+            "phone": "13800138000",
+            "landline": "",
+            "full_address": "北京市朝阳区",
+            "unmatched_text": "",
+            "confidence": 0.9,
+        }
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(
+                {"sender": {}, "receivers": [row, dict(row)]}
+            ),
+            lambda text: {},
+            lambda text: [],
+        )
+
+        outcome = coordinator.recognize_smart("", source)
+
+        self.assertEqual(outcome.source, "error")
+        self.assertIn("返回次数超过原文", outcome.warnings[0])
 
     def test_ungrounded_ai_address_is_left_empty_instead_of_local_fallback(self):
         payload = self._payload()
