@@ -19,7 +19,7 @@ class AppConfigV201Test(unittest.TestCase):
 
     def test_meta(self):
         self.assertEqual(self.cfg["app_name"], "产地快打")
-        self.assertEqual(self.cfg["version"], "v3.1.5")
+        self.assertEqual(self.cfg["version"], "v3.1.6")
         self.assertEqual(self.cfg["sender_defaults"]["temperature_layer"], "冷藏(0-4℃)")
 
     def test_templates_options(self):
@@ -27,6 +27,15 @@ class AppConfigV201Test(unittest.TestCase):
         keys = [o["key"] for o in opts]
         self.assertEqual(keys, ["JD_MONTHLY", "JD_OFFICIAL", "SF"])
         self.assertFalse(next(o for o in opts if o["key"] == "SF")["enabled"])
+
+    def test_only_monthly_template_is_selectable(self):
+        """模板下拉保留全部选项，但只允许月结模板被选择。"""
+        enabled_keys = [
+            item["key"]
+            for item in self.cfg["templates"]["options"]
+            if item.get("enabled", True)
+        ]
+        self.assertEqual(enabled_keys, ["JD_MONTHLY"])
 
     def test_list_headers(self):
         month = self.cfg["template_configs"]["JD_MONTHLY"]["list_headers"]

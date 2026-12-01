@@ -1,6 +1,6 @@
 {
   "app_name": "产地快打",
-  "version": "v3.1.5",
+  "version": "v3.1.6",
   "sender_defaults": {
     "temperature_layer": "冷藏(0-4℃)",
     "default_sender": "寄件人1"
@@ -10,7 +10,7 @@
     "default": "JD_MONTHLY",
     "options": [
       { "key": "JD_MONTHLY", "label": "京东月结模板", "enabled": true },
-      { "key": "JD_OFFICIAL", "label": "京东散单官网模板", "enabled": true },
+      { "key": "JD_OFFICIAL", "label": "京东散单官网模板", "enabled": false },
       { "key": "SF", "label": "顺丰模板", "enabled": false }
     ]
   },
