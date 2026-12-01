@@ -27,11 +27,12 @@ class AiRecognitionWorker:
         )
         self._thread.start()
 
-    def submit(self, request_id, sender_text, receiver_text) -> None:
-        """提交一个识别请求。"""
+    def submit(self, request_id, sender_text, receiver_text, operation="recognize") -> None:
+        """提交一个通用 AI 请求。"""
         self._requests.put(
             (
                 str(request_id),
+                str(operation or "recognize"),
                 str(sender_text or ""),
                 str(receiver_text or ""),
             )
@@ -61,11 +62,17 @@ class AiRecognitionWorker:
                 pass
         while self._running:
             try:
-                request_id, sender_text, receiver_text = self._requests.get(timeout=0.1)
+                request_id, operation, sender_text, receiver_text = (
+                    self._requests.get(timeout=0.1)
+                )
             except queue.Empty:
                 continue
             try:
-                outcome = self._recognize_callback(sender_text, receiver_text)
+                outcome = self._recognize_callback(
+                    operation,
+                    sender_text,
+                    receiver_text,
+                )
                 self._results.put((request_id, outcome, None))
             except Exception as exc:
                 self._results.put((request_id, None, exc))

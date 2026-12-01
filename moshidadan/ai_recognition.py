@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from address_parser import parse_address_safe
 from deepseek_client import DeepSeekResponseError
 from recognition import extract_item_count
-from source_consistency import is_grounded_value
+from source_consistency import is_grounded_value, normalize_consistency_text
 
 SYSTEM_PROMPT = """
 你是物流订单字段抽取器。只抽取原文中已经存在的字段，不补造、不推断、不改写。
@@ -22,6 +22,32 @@ receivers 的数量和顺序必须与 receiver_lines 完全一致，每个接收
 {
   "sender": {"name": "王五", "phone": "13700137000", "landline": "", "full_address": "北京市朝阳区", "company": "", "confidence": 0.9},
   "receivers": [{"source_indexes": [0], "name": "李四", "phone": "13900139000", "landline": "", "full_address": "上海市浦东新区", "unmatched_text": "", "confidence": 0.9}]
+}
+""".strip()
+
+SPLIT_SYSTEM_PROMPT = """
+你是物流收件人文本切分器。只负责切分，不提取字段、不改写、不补造。
+输入可能包含一个或多个收件人信息。请按姓名、电话、地址之间的自然边界切分。
+每个切分片段必须保留原文内容，只能去除片段首尾空白。
+如果没有把握切分，只返回一个片段，不能丢弃原文。
+严格输出 json。JSON 示例：
+{"receivers":["张三 13800138000 北京市朝阳区","李四 13900139000 上海市浦东新区"]}
+""".strip()
+
+SMART_SYSTEM_PROMPT = """
+你是物流订单字段抽取器。输入可能是包含多个收件人的连续文本。
+先按姓名、电话、地址之间的自然边界切分成多个独立收件人，再逐条抽取字段。
+只抽取原文中存在的字段，不补造、不推断、不改写。
+每个收件人必须返回对应 source_text，source_text 必须逐字来自输入原文。
+手机号、座机、姓名、完整地址必须来自对应 source_text。
+无法确定的字段输出空字符串。
+严格输出 json。JSON 示例：
+{
+  "sender": {"name": "王五", "phone": "13700137000", "landline": "", "full_address": "北京市朝阳区", "company": "", "confidence": 0.9},
+  "receivers": [
+    {"source_text": "张三 13800138000 北京市朝阳区", "name": "张三", "phone": "13800138000", "landline": "", "full_address": "北京市朝阳区", "unmatched_text": "", "confidence": 0.9},
+    {"source_text": "李四 13900139000 上海市浦东新区", "name": "李四", "phone": "13900139000", "landline": "", "full_address": "上海市浦东新区", "unmatched_text": "", "confidence": 0.9}
+  ]
 }
 """.strip()
 
@@ -86,6 +112,76 @@ def validate_ai_payload(payload: dict, receiver_line_count: int) -> dict:
         if value is not None and not isinstance(value, str):
             raise ValueError("sender." + key + " 必须是字符串")
     return payload
+
+
+def validate_split_payload(payload: dict, source_text: str) -> dict:
+    """校验智能切分结构，确保每个片段来自原文。"""
+    if not isinstance(payload, dict):
+        raise ValueError("切分结果顶层必须是对象")
+    receivers = payload.get("receivers")
+    if not isinstance(receivers, list) or not receivers:
+        raise ValueError("切分结果 receivers 必须是非空数组")
+    if len(receivers) > 50:
+        raise ValueError("切分结果数量超过上限")
+    normalized_source = normalize_consistency_text(source_text)
+    seen = set()
+    for value in receivers:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("切分片段必须是非空字符串")
+        normalized = normalize_consistency_text(value)
+        if not normalized or normalized not in normalized_source:
+            raise ValueError("切分片段与原文不一致")
+        if normalized in seen:
+            raise ValueError("切分片段不能重复")
+        seen.add(normalized)
+    return payload
+
+
+def validate_smart_ai_payload(payload: dict, source_text: str) -> dict:
+    """校验连续文本智能识别结果和 source_text 来源。"""
+    if not isinstance(payload, dict):
+        raise ValueError("DeepSeek 顶层必须是对象")
+    sender = payload.get("sender")
+    receivers = payload.get("receivers")
+    if not isinstance(sender, dict):
+        raise ValueError("sender 必须是对象")
+    if not isinstance(receivers, list) or not receivers:
+        raise ValueError("receivers 必须是非空数组")
+    if len(receivers) > 50:
+        raise ValueError("receivers 数量超过上限")
+    normalized_source = normalize_consistency_text(source_text)
+    seen_sources = set()
+    for row in receivers:
+        if not isinstance(row, dict):
+            raise ValueError("receivers 元素必须是对象")
+        source_value = str(row.get("source_text") or "").strip()
+        normalized = normalize_consistency_text(source_value)
+        if not normalized or normalized not in normalized_source:
+            raise ValueError("source_text 与原文不一致")
+        if normalized in seen_sources:
+            raise ValueError("source_text 不能重复")
+        seen_sources.add(normalized)
+        for key in ("name", "phone", "landline", "full_address", "unmatched_text"):
+            value = row.get(key, "")
+            if value is not None and not isinstance(value, str):
+                raise ValueError(key + " 必须是字符串")
+        confidence = row.get("confidence")
+        if confidence is not None and not isinstance(confidence, (int, float)):
+            raise ValueError("confidence 必须是数字")
+    for key in ("name", "phone", "landline", "full_address", "company"):
+        value = sender.get(key, "")
+        if value is not None and not isinstance(value, str):
+            raise ValueError("sender." + key + " 必须是字符串")
+    return payload
+
+
+@dataclass
+class SplitOutcome:
+    """DeepSeek 智能切分结果。"""
+
+    lines: list[str]
+    source: str
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -172,6 +268,121 @@ class RecognitionCoordinator:
                 "error",
                 ["DeepSeek 识别失败，未使用本地兜底: " + type(exc).__name__],
             )
+
+    def split_receivers(self, receiver_text: str) -> SplitOutcome:
+        """使用 DeepSeek 将一段剪贴板文本切分为多条收件人文本。"""
+        source = str(receiver_text or "").strip()
+        deepseek_config = self._config.get("deepseek", {}) or {}
+        if not source:
+            return SplitOutcome([], "error", ["收件人原文为空"])
+        if not deepseek_config.get("enabled", True):
+            lines = [line.strip() for line in source.splitlines() if line.strip()]
+            return SplitOutcome(lines, "local", [])
+        max_chars = int(deepseek_config.get("max_input_chars", 6000))
+        if len(source) > max_chars:
+            return SplitOutcome([], "error", ["输入超过 DeepSeek 上限"])
+        if time.time() < self._cooldown_until:
+            return SplitOutcome([], "error", ["DeepSeek 冷却中"])
+        resolution = self._secret_manager.resolve()
+        if not resolution.value:
+            return SplitOutcome(
+                [],
+                "error",
+                [resolution.error or "API Key 未配置"],
+            )
+        try:
+            client = self._get_client(resolution.value)
+            payload = client.chat_json(
+                SPLIT_SYSTEM_PROMPT,
+                json.dumps({"receiver_text": source}, ensure_ascii=False),
+            )
+            payload = validate_split_payload(payload, source)
+            lines = [value.strip() for value in payload["receivers"]]
+            return SplitOutcome(lines, "deepseek", [])
+        except (ValueError, DeepSeekResponseError) as exc:
+            return SplitOutcome(
+                [],
+                "error",
+                ["DeepSeek 切分结构不可信: " + type(exc).__name__],
+            )
+        except Exception as exc:
+            cooldown = int(deepseek_config.get("cooldown_seconds", 60))
+            self._cooldown_until = time.time() + max(0, cooldown)
+            return SplitOutcome(
+                [],
+                "error",
+                ["DeepSeek 切分失败: " + type(exc).__name__],
+            )
+
+    def recognize_smart(self, sender_text: str, receiver_text: str) -> RecognitionOutcome:
+        """一次完成连续文本切分和字段抽取。"""
+        deepseek_config = self._config.get("deepseek", {}) or {}
+        if not deepseek_config.get("enabled", True):
+            local_sender = self._local_sender_parser(sender_text) or {}
+            local_receivers = self._local_receiver_parser(receiver_text) or []
+            return RecognitionOutcome(local_sender, local_receivers, "local")
+        source = str(receiver_text or "").strip()
+        max_chars = int(deepseek_config.get("max_input_chars", 6000))
+        if len(str(sender_text or "")) + len(source) > max_chars:
+            return RecognitionOutcome(
+                {}, [], "error", ["输入超过 DeepSeek 上限，未使用本地兜底"]
+            )
+        if time.time() < self._cooldown_until:
+            return RecognitionOutcome(
+                {}, [], "error", ["DeepSeek 冷却中，未使用本地兜底"]
+            )
+        resolution = self._secret_manager.resolve()
+        if not resolution.value:
+            return RecognitionOutcome(
+                {},
+                [],
+                "error",
+                [resolution.error or "API Key 未配置，未使用本地兜底"],
+            )
+        try:
+            client = self._get_client(resolution.value)
+            payload = client.chat_json(
+                SMART_SYSTEM_PROMPT,
+                json.dumps(
+                    {
+                        "sender_text": str(sender_text or ""),
+                        "receiver_text": source,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            payload = validate_smart_ai_payload(payload, source)
+            return self._merge_smart_outcome(payload, sender_text)
+        except (ValueError, DeepSeekResponseError) as exc:
+            return RecognitionOutcome(
+                {},
+                [],
+                "error",
+                ["DeepSeek 智能识别结构不可信: " + type(exc).__name__],
+            )
+        except Exception as exc:
+            cooldown = int(deepseek_config.get("cooldown_seconds", 60))
+            self._cooldown_until = time.time() + max(0, cooldown)
+            return RecognitionOutcome(
+                {},
+                [],
+                "error",
+                ["DeepSeek 智能识别失败，未使用本地兜底: " + type(exc).__name__],
+            )
+
+    def _merge_smart_outcome(self, payload, sender_text):
+        """合并连续文本智能识别结果。"""
+        merged_sender, warnings = self._merge_sender(
+            payload.get("sender", {}) or {}, {}, sender_text
+        )
+        rows = []
+        for ai_row in payload.get("receivers", []) or []:
+            source_text = str(ai_row.get("source_text") or "").strip()
+            row, row_warnings = self._merge_receiver(ai_row, {}, source_text)
+            rows.append(row)
+            warnings.extend(row_warnings)
+        source = "deepseek" if not warnings else "mixed"
+        return RecognitionOutcome(merged_sender, rows, source, warnings)
 
     @staticmethod
     def _fallback_receiver_to_notes(lines, warning):

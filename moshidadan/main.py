@@ -11,8 +11,8 @@ import time
 import tkinter as tk
 from tkinter import messagebox, filedialog
 
-from paths import app_dir, resource_path
-from logger import get_logger, log_exception
+from paths import app_dir, data_dir, migrate_legacy_data_files, resource_path
+from logger import get_logger, log_exception, text_fingerprint
 from crash_handler import install_crash_handler, show_error_dialog
 from single_instance import acquire_single_instance
 from config_manager import (
@@ -44,7 +44,12 @@ from excel_exporter import write_export_excel
 from app_frame import AppFrame
 from dialogs import SenderConfigDialog
 from deepseek_dialog import DeepSeekConfigDialog
-from ai_recognition import RecognitionCoordinator, RecognitionOutcome, is_order_like
+from ai_recognition import (
+    RecognitionCoordinator,
+    RecognitionOutcome,
+    SplitOutcome,
+    is_order_like,
+)
 from ai_worker import AiRecognitionWorker
 from deepseek_client import DeepSeekClient
 from secret_manager import SecretManager, load_master_key
@@ -101,6 +106,9 @@ class App:
         self._dc_fire_id = None
         self._dc_cooldown_until = 0.0
         self._last_clipboard_seq = None
+        self._last_handled_clipboard_hash = ""
+        self._last_handled_clipboard_at = 0.0
+        self._last_clipboard_source = ""
 
         self._restore_saved_data()
         self._refresh_sender_config_status(len(self._row_data))
@@ -202,43 +210,120 @@ class App:
         try:
             seq = self._clipboard_worker.get_latest_sequence()
             if seq is not None and seq != self._last_clipboard_seq:
+                previous_seq = self._last_clipboard_seq
                 self._last_clipboard_seq = seq
                 text = self._clipboard_worker.get_latest_text()
                 if text and text.strip():
-                    self.handle_clipboard_text(text)
+                    logger.info(
+                        "剪贴板轮询 | current_seq=%s previous_seq=%s "
+                        "text_hash=%s length=%d line_count=%d",
+                        seq,
+                        previous_seq,
+                        text_fingerprint(normalize_text(text)),
+                        len(normalize_text(text)),
+                        len(normalize_text(text).splitlines()),
+                    )
+                    self.handle_clipboard_text(
+                        text,
+                        source="poll",
+                        seq=seq,
+                    )
         except Exception as e:
             logger.warning("剪贴板轮询异常: %s", e)
         finally:
             self._frame.after(400, self._poll_clipboard)
 
-    def handle_clipboard_text(self, text):
+    def handle_clipboard_text(self, text, source="direct", seq=None):
         """剪贴板新文本：寄件框焦点优先，其次自动识别，再按其他焦点路由。"""
-        normalized = normalize_text(text)
+        receiver_text = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        normalized = normalize_text(receiver_text)
         if not normalized:
             return
+        fingerprint = text_fingerprint(normalized)
+        now = time.time()
+        last_hash = str(
+            getattr(self, "_last_handled_clipboard_hash", "") or ""
+        )
+        last_at = float(getattr(self, "_last_handled_clipboard_at", 0.0) or 0.0)
+        last_source = str(getattr(self, "_last_clipboard_source", "") or "")
+        duplicate_recent = bool(
+            fingerprint == last_hash and 0 <= now - last_at <= 2.0
+        )
+        self._last_handled_clipboard_hash = fingerprint
+        self._last_handled_clipboard_at = now
+        self._last_clipboard_source = str(source or "")
+        logger.info(
+            "剪贴板处理 | source=%s seq=%s text_hash=%s length=%d "
+            "line_count=%d duplicate_recent=%s last_source=%s",
+            source,
+            seq,
+            fingerprint,
+            len(normalized),
+            len(normalized.splitlines()),
+            duplicate_recent,
+            last_source,
+        )
         target = self._frame.get_focus_target()
+        logger.info(
+            "剪贴板路由 | source=%s target=%s auto_recognize=%s",
+            source,
+            target,
+            self._auto_recognize,
+        )
         if target == "sender":
             self._frame.replace_sender_selection(normalize_text(text))
+            logger.info("剪贴板动作 | source=%s action=sender_replace", source)
             return
         if self._auto_recognize:
             if not self._recognition_config_ready():
+                logger.info(
+                    "剪贴板动作 | source=%s action=blocked_config",
+                    source,
+                )
                 self._frame.set_status("寄件信息或流向产品配置未完成，操作前请先配置")
                 return
             if self._deepseek_enabled() and is_order_like(normalized):
-                self._submit_ai_job("auto", self._frame.get_sender_text(), normalized)
-                self._frame.set_status("DeepSeek 识别中...")
+                self._submit_ai_job(
+                    "auto",
+                    self._frame.get_sender_text(),
+                    receiver_text,
+                )
+                logger.info(
+                    "剪贴板动作 | source=%s action=deepseek_auto_smart",
+                    source,
+                )
+                self._frame.set_status("DeepSeek 智能识别中...")
                 return
             lines = recognize_batch(normalized)
             if not lines:
+                logger.info("剪贴板动作 | source=%s action=no_recognized_rows", source)
                 return
             sender_fields = self._resolve_current_recognition_sender_fields()
             if sender_fields is None:
+                logger.info(
+                    "剪贴板动作 | source=%s action=blocked_sender",
+                    source,
+                )
                 self._frame.set_status("寄件信息未配置，操作前请先配置")
                 return
             for fields in lines:
                 self._append_row(self._merge_fields(fields, sender_fields))
+            logger.info(
+                "剪贴板动作 | source=%s action=local_auto rows=%d",
+                source,
+                len(lines),
+            )
+            return
+        if self._deepseek_enabled() and is_order_like(normalized):
+            self._submit_ai_job("split_clipboard", "", receiver_text)
+            logger.info(
+                "剪贴板动作 | source=%s action=deepseek_split_for_review",
+                source,
+            )
+            self._frame.set_status("DeepSeek 智能切分中...")
             return
         self._frame.append_receiver(normalized)
+        logger.info("剪贴板动作 | source=%s action=receiver_append", source)
 
     # ---------- 连击复制 ----------
 
@@ -319,6 +404,13 @@ class App:
             and abs(y - self._dc_last_y) < 20
         )
         self._dc_click_count = self._dc_click_count + 1 if same_burst else 1
+        logger.debug(
+            "连击点击 | count=%d same_burst=%s x=%s y=%s",
+            self._dc_click_count,
+            same_burst,
+            x,
+            y,
+        )
         if self._dc_click_count >= 2:
             self._schedule_dc_fire()
         self._dc_last_click = now
@@ -345,17 +437,36 @@ class App:
         self._dc_cooldown_until = time.time() + 0.8
         self._dc_click_count = 0
         prev_seq = self._clipboard_worker.get_latest_sequence()
-        if send_ctrl_c():
+        logger.info("连击复制触发 | previous_seq=%s", prev_seq)
+        sent = send_ctrl_c()
+        logger.info("连击复制发送 Ctrl+C | success=%s", sent)
+        if sent:
             deadline = time.time() + 1.0
             while time.time() < deadline:
                 new_seq = self._clipboard_worker.get_latest_sequence()
                 if new_seq is not None and new_seq != prev_seq:
                     text = self._clipboard_worker.get_latest_text()
                     if text and text.strip():
+                        normalized = normalize_text(text)
+                        logger.info(
+                            "连击复制检测内容 | previous_seq=%s current_seq=%s "
+                            "text_hash=%s length=%d line_count=%d",
+                            prev_seq,
+                            new_seq,
+                            text_fingerprint(normalized),
+                            len(normalized),
+                            len(normalized.splitlines()),
+                        )
                         self._last_clipboard_seq = new_seq
-                        self.handle_clipboard_text(text)
+                        self.handle_clipboard_text(
+                            text,
+                            source="double_click",
+                            seq=new_seq,
+                        )
                     break
                 time.sleep(0.05)
+            else:
+                logger.info("连击复制等待剪贴板超时 | previous_seq=%s", prev_seq)
 
     # ---------- 文本识别按钮 ----------
 
@@ -821,7 +932,8 @@ class App:
 
     def _deepseek_enabled(self) -> bool:
         """仅在显式启用 DeepSeek 时进入异步识别。"""
-        return bool((self._config.get("deepseek") or {}).get("enabled", False))
+        config = getattr(self, "_config", {}) or {}
+        return bool((config.get("deepseek") or {}).get("enabled", False))
 
     def _init_ai_recognition(self) -> None:
         """初始化 DeepSeek 协调器、后台线程和主线程轮询。"""
@@ -863,12 +975,17 @@ class App:
         """为协调器提供本地收件人识别。"""
         return recognize_batch(text)
 
-    def _recognize_in_worker(self, sender_text, receiver_text):
-        """在后台线程执行 DeepSeek 识别，不访问 Tkinter。"""
-        return self._recognition_coordinator.recognize_pair(sender_text, receiver_text)
+    def _recognize_in_worker(self, operation, sender_text, receiver_text):
+        """在后台线程执行 DeepSeek 切分或识别，不访问 Tkinter。"""
+        if operation == "split":
+            return self._recognition_coordinator.split_receivers(receiver_text)
+        return self._recognition_coordinator.recognize_smart(
+            sender_text,
+            receiver_text,
+        )
 
     def _submit_ai_job(self, kind, sender_text, receiver_text) -> None:
-        """提交后台 AI 识别任务。"""
+        """提交后台 AI 切分或识别任务。"""
         self._ai_request_seq += 1
         request_id = "ai-" + str(self._ai_request_seq)
         self._pending_ai_jobs[request_id] = {
@@ -876,7 +993,13 @@ class App:
             "sender_text": str(sender_text or ""),
             "receiver_text": str(receiver_text or ""),
         }
-        self._ai_worker.submit(request_id, sender_text, receiver_text)
+        operation = "split" if kind == "split_clipboard" else "recognize"
+        self._ai_worker.submit(
+            request_id,
+            sender_text,
+            receiver_text,
+            operation=operation,
+        )
 
     def _poll_ai_results(self) -> None:
         """主线程轮询后台识别结果。"""
@@ -886,15 +1009,70 @@ class App:
                 break
             request_id, outcome, error = result
             job = self._pending_ai_jobs.pop(request_id, {})
+            kind = job.get("kind", "auto")
             if error is not None:
-                if self._deepseek_enabled():
+                if kind == "split_clipboard":
+                    self._apply_split_outcome(
+                        job,
+                        SplitOutcome(
+                            [],
+                            "error",
+                            ["DeepSeek 切分失败: " + type(error).__name__],
+                        ),
+                    )
+                elif self._deepseek_enabled():
+                    if kind == "auto":
+                        self._preserve_auto_input_for_review(job)
                     self._frame.set_status("DeepSeek 识别失败，未使用本地兜底")
                 else:
                     self._apply_local_fallback(job)
                 continue
-            self._apply_recognition_outcome(job.get("kind", "auto"), outcome)
+            if kind == "split_clipboard":
+                self._apply_split_outcome(job, outcome)
+            elif kind == "auto":
+                self._apply_recognition_outcome(kind, outcome, job=job)
+            else:
+                self._apply_recognition_outcome(kind, outcome)
         if self._frame.winfo_exists():
             self._frame.after(100, self._poll_ai_results)
+
+    def _apply_split_outcome(self, job: dict, outcome: SplitOutcome) -> None:
+        """把智能切分结果放入收件框，失败时保留原文供人工审核。"""
+        raw_text = str(job.get("receiver_text") or "")
+        if outcome.source == "error" or not outcome.lines:
+            if raw_text.strip():
+                self._frame.append_receiver(raw_text)
+            warning = outcome.warnings[0] if outcome.warnings else "智能切分失败"
+            logger.info(
+                "智能切分失败 | raw_hash=%s raw_len=%d reason=%s",
+                text_fingerprint(raw_text),
+                len(raw_text),
+                warning,
+            )
+            self._frame.set_status(warning + "，已填入原文，请手动核对")
+            return
+        split_text = "\n".join(outcome.lines)
+        self._frame.append_receiver(split_text)
+        logger.info(
+            "智能切分完成 | raw_hash=%s raw_len=%d count=%d "
+            "result_hash=%s result_len=%d",
+            text_fingerprint(raw_text),
+            len(raw_text),
+            len(outcome.lines),
+            text_fingerprint(split_text),
+            len(split_text),
+        )
+        self._frame.set_status(
+            "DeepSeek 已智能切分 "
+            + str(len(outcome.lines))
+            + " 条，请审核后点击文本识别"
+        )
+
+    def _preserve_auto_input_for_review(self, job: dict) -> None:
+        """自动识别失败时不生成列表，把原文放入收件框供核对。"""
+        raw_text = str(job.get("receiver_text") or "")
+        if raw_text.strip():
+            self._frame.append_receiver(raw_text)
 
     def _apply_local_fallback(self, job: dict) -> None:
         """后台异常时在主线程执行本地兜底。"""
@@ -912,9 +1090,11 @@ class App:
             self._frame.clear_receiver_text()
         self._frame.set_status("DeepSeek 不可用，已使用本地识别")
 
-    def _apply_recognition_outcome(self, kind, outcome: RecognitionOutcome) -> None:
+    def _apply_recognition_outcome(self, kind, outcome: RecognitionOutcome, job=None) -> None:
         """把协调器结果合入列表，并处理手动识别清空。"""
         if outcome.source == "error":
+            if kind == "auto" and job is not None:
+                self._preserve_auto_input_for_review(job)
             message = outcome.warnings[0] if outcome.warnings else "DeepSeek 识别失败"
             self._frame.set_status(message)
             return
@@ -946,6 +1126,8 @@ def main() -> None:
     if handle is None:
         logger.info("已有实例运行，跳过启动")
         return
+    migrate_legacy_data_files(data_dir(), app_dir())
+    logger.info("统一数据目录: %s", data_dir())
     install_crash_handler()
     config = load_config()
     app_config = load_app_config()

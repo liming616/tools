@@ -19,7 +19,7 @@ class AiWorkerTest(unittest.TestCase):
     def test_prewarm_runs_once_before_recognition(self):
         events = []
         worker = AiRecognitionWorker(
-            lambda sender, receiver: events.append("recognize") or {},
+            lambda operation, sender, receiver: events.append("recognize") or {},
             warmup_callback=lambda: events.append("prewarm"),
         )
         worker.start()
@@ -33,7 +33,7 @@ class AiWorkerTest(unittest.TestCase):
 
     def test_prewarm_failure_does_not_stop_worker(self):
         worker = AiRecognitionWorker(
-            lambda sender, receiver: {"receiver": receiver},
+            lambda operation, sender, receiver: {"receiver": receiver},
             warmup_callback=lambda: (_ for _ in ()).throw(OSError("offline")),
         )
         worker.start()
@@ -45,8 +45,26 @@ class AiWorkerTest(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result[1]["receiver"], "张三 13800138000")
 
+    def test_submit_passes_operation_to_callback(self):
+        operations = []
+
+        def callback(operation, sender, receiver):
+            operations.append(operation)
+            return {"receiver": receiver}
+
+        worker = AiRecognitionWorker(callback)
+        worker.start()
+        try:
+            worker.submit("req-split", "", "张三\n李四", operation="split")
+            result = _wait_result(worker)
+        finally:
+            worker.stop()
+
+        self.assertIsNotNone(result)
+        self.assertEqual(operations, ["split"])
+
     def test_submit_returns_result_without_blocking_caller(self):
-        worker = AiRecognitionWorker(lambda sender, receiver: {"receiver": receiver})
+        worker = AiRecognitionWorker(lambda operation, sender, receiver: {"receiver": receiver})
         worker.start()
         try:
             worker.submit("req-1", "", "张三 13800138000")
@@ -57,7 +75,7 @@ class AiWorkerTest(unittest.TestCase):
         self.assertEqual(result[1]["receiver"], "张三 13800138000")
 
     def test_callback_exception_is_returned_to_main_thread(self):
-        def fail(sender, receiver):
+        def fail(operation, sender, receiver):
             raise RuntimeError("network failed")
 
         worker = AiRecognitionWorker(fail)

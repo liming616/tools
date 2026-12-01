@@ -196,7 +196,7 @@ class AppFrameLogicTest(unittest.TestCase):
         finally:
             root.destroy()
 
-    def test_receiver_paste_collapses_multiline_but_keeps_existing_lines(self):
+    def test_receiver_paste_preserves_multiline_for_audit(self):
         """收件框直接粘贴时，只折叠本次粘贴内容并保留已有手动换行。"""
         root = tk.Tk()
         root.withdraw()
@@ -217,8 +217,27 @@ class AppFrameLogicTest(unittest.TestCase):
             self.assertEqual(
                 receiver_text.get("1.0", "end-1c"),
                 "李四 13900139000 上海市\n"
-                "张三 13800138000 北京市朝阳区xx路1号",
+                "张三\n13800138000\n北京市朝阳区xx路1号",
             )
+        finally:
+            root.destroy()
+
+    def test_append_receiver_logs_same_tail_without_plaintext(self):
+        """重复追加到收件框时应记录 same_as_tail，但不得记录明文。"""
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            receiver_text = tk.Text(root)
+            receiver_text.insert("1.0", "张三 13800138000 北京市朝阳区")
+            frame = AppFrame.__new__(AppFrame)
+            frame._receiver_text = receiver_text
+
+            with self.assertLogs(app_frame_mod.logger, level="INFO") as captured:
+                frame.append_receiver("张三 13800138000 北京市朝阳区")
+
+            messages = "\n".join(captured.output)
+            self.assertIn("same_as_tail=True", messages)
+            self.assertNotIn("13800138000", messages)
         finally:
             root.destroy()
 

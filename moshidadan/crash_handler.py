@@ -15,11 +15,11 @@ import threading
 import traceback
 from typing import Callable, Optional
 
-from paths import app_dir
+from paths import data_dir
 
 # ======================== 崩溃日志 ========================
 
-CRASH_LOG_DIR = os.path.join(app_dir(), "logs")
+CRASH_LOG_DIR = os.path.join(data_dir(), "logs")
 
 
 def _ensure_crash_dir() -> None:

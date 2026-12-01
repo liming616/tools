@@ -372,6 +372,29 @@ class MainV201Test(unittest.TestCase):
 
         recognize_batch.assert_called_once_with(receiver_text)
 
+    def test_duplicate_clipboard_hash_is_marked_in_diagnostic_log(self):
+        """不同序列的相同剪贴板内容应记录为近期重复，且日志不包含明文。"""
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = False
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+
+        with self.assertLogs(main_mod.logger, level="INFO") as captured:
+            app.handle_clipboard_text(
+                "张三 13800138000 北京市朝阳区",
+                source="double_click",
+                seq=10,
+            )
+            app.handle_clipboard_text(
+                "张三 13800138000 北京市朝阳区",
+                source="poll",
+                seq=11,
+            )
+
+        messages = "\n".join(captured.output)
+        self.assertIn("duplicate_recent=True", messages)
+        self.assertNotIn("13800138000", messages)
+
     def test_auto_recognize_takes_priority_over_receiver_focus(self):
         """回归：自动识别开启时，收件框焦点不应拦截剪辑板文本。"""
         app = main_mod.App.__new__(main_mod.App)

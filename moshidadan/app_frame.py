@@ -13,7 +13,10 @@ if sys.platform == "win32":
     except Exception:
         pass
 
+from logger import get_logger, text_fingerprint
 from template_manager import get_list_headers
+
+logger = get_logger("moshidadan.app_frame")
 
 # 配色（白底 + 京东蓝主按钮 + 灰描述边，贴近原型图）
 COLOR_BG = "#FFFFFF"
@@ -402,8 +405,23 @@ class AppFrame(tk.Tk):
 
     def append_receiver(self, text: str) -> None:
         """追加文本到收件人文本框（自动识别关闭时使用）。"""
+        append_text = str(text or "")
         current = self.get_receiver_text()
-        new = f"{current}\n{text}" if current else text
+        same_as_tail = bool(
+            append_text.strip()
+            and current.rstrip().endswith(append_text.strip())
+        )
+        new = f"{current}\n{append_text}" if current else append_text
+        logger.info(
+            "收件框追加 | before_len=%d append_len=%d after_len=%d "
+            "append_hash=%s line_count=%d same_as_tail=%s",
+            len(current),
+            len(append_text),
+            len(new),
+            text_fingerprint(append_text),
+            len(append_text.splitlines()),
+            same_as_tail,
+        )
         self._receiver_text.delete("1.0", tk.END)
         self._receiver_text.insert("1.0", new)
 
@@ -751,13 +769,13 @@ class AppFrame(tk.Tk):
         self._config["auto_recognize"] = enabled
 
     def _on_receiver_paste(self, event=None):
-        """粘贴收件人文本时仅将本次粘贴内容折叠为单行。"""
+        """粘贴收件人文本时保留换行，供用户审核和后续智能识别。"""
         try:
             text = self.clipboard_get()
         except tk.TclError:
             return "break"
-        normalized = self._single_line(text)
-        if not normalized:
+        normalized = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+        if not normalized.strip():
             return "break"
         try:
             selection = self._receiver_text.tag_ranges("sel")

@@ -20,7 +20,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Optional
 
-from paths import app_dir
+from paths import data_dir
 
 # ======================== 数据结构 ========================
 
@@ -1072,7 +1072,7 @@ if __name__ == "__main__":
 
 # 可写目录下的外部行政区划词典（源码运行时为项目目录，打包后为 exe 所在目录）。
 # 结构：{省全名: {市全名: [区县列表]}}，与内置 ADMIN_DATA 一致。
-_ADMIN_DATA_FILE = os.path.join(app_dir(), "admin_data.json")
+_ADMIN_DATA_FILE = os.path.join(data_dir(), "admin_data.json")
 _admin_cache_mtime: Optional[float] = None
 _admin_merged: Optional[dict] = None
 

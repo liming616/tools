@@ -5,9 +5,12 @@ from unittest import mock
 
 from ai_recognition import (
     RecognitionCoordinator,
+    SplitOutcome,
     build_user_content,
     is_order_like,
     validate_ai_payload,
+    validate_split_payload,
+    validate_smart_ai_payload,
 )
 from secret_manager import ApiKeyResolution
 
@@ -61,6 +64,52 @@ class AiRecognitionSchemaTest(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             validate_ai_payload(payload, 1)
+
+
+    def test_split_payload_accepts_grounded_receiver_fragments(self):
+        source = "张三 13800138000 北京市朝阳区 李四 13900139000 上海市浦东新区"
+        payload = {
+            "receivers": [
+                "张三 13800138000 北京市朝阳区",
+                "李四 13900139000 上海市浦东新区",
+            ]
+        }
+        self.assertEqual(validate_split_payload(payload, source), payload)
+
+    def test_split_payload_rejects_invented_fragment(self):
+        source = "张三 13800138000 北京市朝阳区"
+        with self.assertRaises(ValueError):
+            validate_split_payload(
+                {"receivers": ["张三 13800138000 北京市朝阳区", "王五 13900139000"]},
+                source,
+            )
+
+    def test_smart_payload_accepts_multiple_source_texts(self):
+        source = "张三 13800138000 北京市朝阳区 李四 13900139000 上海市浦东新区"
+        payload = {
+            "sender": {},
+            "receivers": [
+                {
+                    "source_text": "张三 13800138000 北京市朝阳区",
+                    "name": "张三",
+                    "phone": "13800138000",
+                    "landline": "",
+                    "full_address": "北京市朝阳区",
+                    "unmatched_text": "",
+                    "confidence": 0.9,
+                },
+                {
+                    "source_text": "李四 13900139000 上海市浦东新区",
+                    "name": "李四",
+                    "phone": "13900139000",
+                    "landline": "",
+                    "full_address": "上海市浦东新区",
+                    "unmatched_text": "",
+                    "confidence": 0.9,
+                },
+            ],
+        }
+        self.assertEqual(validate_smart_ai_payload(payload, source), payload)
 
 
 class FakeClient:
@@ -135,6 +184,72 @@ class RecognitionCoordinatorTest(unittest.TestCase):
                 }
             ],
         )
+
+    def test_split_receivers_returns_multiple_fragments(self):
+        source = (
+            "张三 13800138000 北京市朝阳区 "
+            "李四 13900139000 上海市浦东新区"
+        )
+        client = FakeClient({
+            "receivers": [
+                "张三 13800138000 北京市朝阳区",
+                "李四 13900139000 上海市浦东新区",
+            ]
+        })
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: client,
+            lambda text: {},
+            lambda text: [],
+        )
+
+        outcome = coordinator.split_receivers(source)
+
+        self.assertEqual(outcome.source, "deepseek")
+        self.assertEqual(len(outcome.lines), 2)
+        self.assertIn("张三", outcome.lines[0])
+
+    def test_smart_recognition_returns_multiple_rows_without_line_input(self):
+        source = (
+            "张三 13800138000 北京市朝阳区 "
+            "李四 13900139000 上海市浦东新区"
+        )
+        client = FakeClient({
+            "sender": {},
+            "receivers": [
+                {
+                    "source_text": "张三 13800138000 北京市朝阳区",
+                    "name": "张三",
+                    "phone": "13800138000",
+                    "landline": "",
+                    "full_address": "北京市朝阳区",
+                    "unmatched_text": "",
+                    "confidence": 0.9,
+                },
+                {
+                    "source_text": "李四 13900139000 上海市浦东新区",
+                    "name": "李四",
+                    "phone": "13900139000",
+                    "landline": "",
+                    "full_address": "上海市浦东新区",
+                    "unmatched_text": "",
+                    "confidence": 0.9,
+                },
+            ],
+        })
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: client,
+            lambda text: {},
+            lambda text: [],
+        )
+
+        outcome = coordinator.recognize_smart("", source)
+
+        self.assertEqual([row["name"] for row in outcome.receiver_rows], ["张三", "李四"])
+        self.assertEqual(outcome.source, "deepseek")
 
     def test_deepseek_result_wins_when_grounded(self):
         outcome = self._coordinator().recognize_pair(

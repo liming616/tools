@@ -3,7 +3,7 @@
 import json
 import os
 
-from paths import app_dir
+from paths import data_dir
 
 
 _DEFAULT_KEY = "__default__"
@@ -11,7 +11,7 @@ _DEFAULT_KEY = "__default__"
 
 def _data_file() -> str:
     """返回未导出数据文件路径。"""
-    return os.path.join(app_dir(), "collected_data.json")
+    return os.path.join(data_dir(), "collected_data.json")
 
 
 def _read_store() -> dict:

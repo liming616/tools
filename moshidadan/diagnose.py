@@ -86,8 +86,8 @@ print(f"  平台:        {sys.platform}")
 print(f"  CWD:         {os.getcwd()}")
 
 # 配置文件
-from paths import app_dir
-config_path = os.path.join(app_dir(), "config.json")
+from paths import data_dir
+config_path = os.path.join(data_dir(), "config.json")
 if os.path.exists(config_path):
     with open(config_path, "r", encoding="utf-8") as f:
         cfg = json.load(f)

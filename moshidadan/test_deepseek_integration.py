@@ -6,7 +6,7 @@ from unittest import mock
 
 import main as main_mod
 from deepseek_key_tool import collect_generated_secret_datas
-from ai_recognition import RecognitionOutcome
+from ai_recognition import RecognitionOutcome, SplitOutcome
 
 
 class DeepSeekIntegrationTest(unittest.TestCase):
@@ -41,6 +41,64 @@ class DeepSeekIntegrationTest(unittest.TestCase):
         app._submit_ai_job.assert_called_once_with(
             "auto", "王五 13700137000 北京市", "李四 13900139000 上海市"
         )
+
+    def test_auto_off_clipboard_submits_split_job(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = False
+        app._config = {"deepseek": {"enabled": True}}
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+        app._submit_ai_job = mock.Mock()
+
+        app.handle_clipboard_text(
+            "张三 13800138000 北京市朝阳区\n"
+            "李四 13900139000 上海市浦东新区"
+        )
+
+        app._submit_ai_job.assert_called_once_with(
+            "split_clipboard",
+            "",
+            "张三 13800138000 北京市朝阳区\n李四 13900139000 上海市浦东新区",
+        )
+        app._frame.append_receiver.assert_not_called()
+
+    def test_split_outcome_appends_auditable_lines(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._frame = mock.Mock()
+        app._config = {"deepseek": {"enabled": True}}
+        job = {"receiver_text": "张三 13800138000 北京市朝阳区 李四 13900139000 上海市浦东新区"}
+        outcome = SplitOutcome(
+            lines=[
+                "张三 13800138000 北京市朝阳区",
+                "李四 13900139000 上海市浦东新区",
+            ],
+            source="deepseek",
+            warnings=[],
+        )
+
+        with self.assertLogs(main_mod.logger, level="INFO") as captured:
+            app._apply_split_outcome(job, outcome)
+
+        app._frame.append_receiver.assert_called_once_with(
+            "张三 13800138000 北京市朝阳区\n李四 13900139000 上海市浦东新区"
+        )
+        self.assertIn("审核", app._frame.set_status.call_args.args[0])
+        messages = "\n".join(captured.output)
+        self.assertIn("智能切分完成", messages)
+        self.assertIn("count=2", messages)
+        self.assertNotIn("13800138000", messages)
+
+    def test_split_failure_preserves_raw_text_for_review(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._frame = mock.Mock()
+        raw = "张三 13800138000 北京市朝阳区\n李四 13900139000 上海市浦东新区"
+        job = {"receiver_text": raw}
+        outcome = SplitOutcome(lines=[], source="error", warnings=["切分失败"])
+
+        app._apply_split_outcome(job, outcome)
+
+        app._frame.append_receiver.assert_called_once_with(raw)
+        self.assertIn("切分失败", app._frame.set_status.call_args.args[0])
 
     def test_poll_applies_outcome_and_repeats(self):
         app = main_mod.App.__new__(main_mod.App)
@@ -102,7 +160,7 @@ class PackagingLayoutTest(unittest.TestCase):
             )
 
 
-    def test_auto_multiline_clipboard_becomes_single_deepseek_receiver(self):
+    def test_auto_multiline_clipboard_stays_raw_for_one_smart_recognition(self):
         app = main_mod.App.__new__(main_mod.App)
         app._auto_recognize = True
         app._config = {"deepseek": {"enabled": True}}
@@ -120,7 +178,7 @@ class PackagingLayoutTest(unittest.TestCase):
         app._submit_ai_job.assert_called_once_with(
             "auto",
             "王五 13700137000 北京市",
-            "张三 13800138000 北京市朝阳区xx路1号 李四 13900139000 上海市浦东新区yy路2号",
+            "张三 13800138000 北京市朝阳区xx路1号\n李四 13900139000 上海市浦东新区yy路2号",
         )
 
 
@@ -159,6 +217,27 @@ class PackagingLayoutTest(unittest.TestCase):
         self.assertIn("需要核对", status)
         self.assertNotIn("本地兜底", status)
 
+
+    def test_auto_error_preserves_raw_input_in_receiver_box(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._row_data = []
+        app._frame = mock.Mock()
+        raw = "张三 13800138000 北京市朝阳区\n李四 13900139000 上海市浦东新区"
+        outcome = RecognitionOutcome(
+            sender_fields={},
+            receiver_rows=[],
+            source="error",
+            warnings=["DeepSeek 智能识别失败"],
+        )
+
+        app._apply_recognition_outcome(
+            "auto",
+            outcome,
+            job={"receiver_text": raw},
+        )
+
+        app._frame.append_receiver.assert_called_once_with(raw)
+        self.assertIn("智能识别失败", app._frame.set_status.call_args.args[0])
 
     def test_error_outcome_does_not_clear_manual_text(self):
         app = main_mod.App.__new__(main_mod.App)

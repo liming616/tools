@@ -11,6 +11,7 @@
   - 线程安全
 """
 
+import hashlib
 import logging
 import logging.handlers
 import os
@@ -20,17 +21,22 @@ import traceback
 from datetime import datetime
 from typing import Optional
 
-from paths import app_dir
+from paths import data_dir
 
 # ======================== 常量 ========================
 
-LOG_DIR = os.path.join(app_dir(), "logs")
+LOG_DIR = os.path.join(data_dir(), "logs")
 LOG_FILE = os.path.join(LOG_DIR, "moshidadan.log")
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s:%(lineno)d | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 LOG_MAX_BYTES = 5 * 1024 * 1024  # 5MB 单文件上限
 LOG_BACKUP_COUNT = 10  # 保留最近 10 个备份
 LOG_RETENTION_DAYS = 30  # 超过 30 天的日志自动删除
+
+def text_fingerprint(text: str) -> str:
+    """返回用于诊断关联的短文本哈希，不记录原文。"""
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:16]
+
 
 # ======================== 单例 ========================
 

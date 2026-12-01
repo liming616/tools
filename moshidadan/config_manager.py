@@ -15,11 +15,11 @@ import shutil
 from copy import deepcopy
 from typing import Any, Optional
 
-from paths import app_dir, resource_path
+from paths import data_dir, resource_path
 
 # ======================== 常量 ========================
 
-CONFIG_FILE = os.path.join(app_dir(), "config.json")
+CONFIG_FILE = os.path.join(data_dir(), "config.json")
 CONFIG_VERSION = 4  # 当前配置版本
 
 # 应用元数据配置（随 exe 打包，只读）
@@ -231,6 +231,7 @@ def _write_config(config: dict) -> bool:
     """原子写入配置文件。"""
     tmp_file = CONFIG_FILE + ".tmp"
     try:
+        os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(config, f, ensure_ascii=False, indent=2)
         # 原子替换（Windows 上 replace 覆盖现有文件）
