@@ -60,10 +60,12 @@ class DialogContextTest(unittest.TestCase):
             "温层": _FakeVar("冷藏(0-4℃)"),
         }
         dialog._recognize_item_count_var = _FakeVar(True)
+        dialog._multi_receiver_single_text_var = _FakeVar(True)
         fields = dialog.collect_default_fields()
         self.assertEqual(fields["sender_name"], "默认公司")
         self.assertEqual(fields["temperature_layer"], "冷藏(0-4℃)")
         self.assertTrue(fields["recognize_item_count"])
+        self.assertTrue(fields["recognize_multi_receiver_single_text"])
 
     def test_item_count_recognition_defaults_to_disabled(self):
         """旧配置未保存开关时，件数识别默认关闭。"""
@@ -81,6 +83,40 @@ class DialogContextTest(unittest.TestCase):
             dialog.destroy()
         finally:
             root.destroy()
+
+    def test_multi_receiver_single_text_defaults_disabled(self):
+        """旧配置未保存单文本多联系人开关时默认关闭。"""
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            dialog = SenderConfigDialog(
+                root,
+                {},
+                {"default_sender": {}},
+                "JD_MONTHLY",
+                None,
+            )
+            self.assertFalse(
+                dialog._multi_receiver_single_text_var.get()
+            )
+            self.assertEqual(
+                dialog._multi_receiver_single_text_text.get(),
+                "□ 单文本多联系人识别",
+            )
+            dialog.destroy()
+        finally:
+            root.destroy()
+
+    def test_multi_receiver_check_text_uses_square_and_checkmark(self):
+        """单文本多联系人复选框应使用方框和对钩。"""
+        self.assertEqual(
+            SenderConfigDialog._multi_receiver_single_text_check_text(False),
+            "□ 单文本多联系人识别",
+        )
+        self.assertEqual(
+            SenderConfigDialog._multi_receiver_single_text_check_text(True),
+            "√ 单文本多联系人识别",
+        )
 
     def test_item_count_check_text_uses_square_and_checkmark(self):
         """未选显示方框，选中显示对钩且不能出现叉号。"""
@@ -220,6 +256,7 @@ class DialogContextTest(unittest.TestCase):
         }
         dialog._strategy_var = _FakeVar("")
         dialog._recognize_item_count_var = _FakeVar(False)
+        dialog._multi_receiver_single_text_var = _FakeVar(False)
         dialog._config = {}
         dialog._on_save = mock.Mock()
         dialog.destroy = mock.Mock()

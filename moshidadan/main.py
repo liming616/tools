@@ -65,6 +65,7 @@ class App:
 
     def __init__(self, config, app_config):
         self._config = config
+        self._config.setdefault("deepseek", {})["enabled"] = True
         self._app_config = app_config
         self._template_key = config.get("selected_template", "JD_MONTHLY")
         self._save_dir = str(config.get("save_dir", "") or "").strip()
@@ -233,6 +234,16 @@ class App:
         finally:
             self._frame.after(400, self._poll_clipboard)
 
+    def _multi_receiver_single_text_enabled(self) -> bool:
+        """是否允许 DeepSeek 将单段文本智能切分为多个收件人。"""
+        config = getattr(self, "_config", {}) or {}
+        return bool(
+            ((config.get("default_sender") or {}).get(
+                "recognize_multi_receiver_single_text",
+                False,
+            ))
+        )
+
     def handle_clipboard_text(self, text, source="direct", seq=None):
         """剪贴板新文本：寄件框焦点优先，其次自动识别，再按其他焦点路由。"""
         receiver_text = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -264,11 +275,14 @@ class App:
             last_source,
         )
         target = self._frame.get_focus_target()
+        multi_receiver = self._multi_receiver_single_text_enabled()
         logger.info(
-            "剪贴板路由 | source=%s target=%s auto_recognize=%s",
+            "剪贴板路由 | source=%s target=%s auto_recognize=%s "
+            "multi_receiver_single_text=%s",
             source,
             target,
             self._auto_recognize,
+            multi_receiver,
         )
         if target == "sender":
             self._frame.replace_sender_selection(normalize_text(text))
@@ -283,16 +297,28 @@ class App:
                 self._frame.set_status("寄件信息或流向产品配置未完成，操作前请先配置")
                 return
             if self._deepseek_enabled() and is_order_like(normalized):
+                auto_text = receiver_text if multi_receiver else normalized
                 self._submit_ai_job(
                     "auto",
                     self._frame.get_sender_text(),
-                    receiver_text,
+                    auto_text,
+                )
+                action = (
+                    "deepseek_auto_smart"
+                    if multi_receiver
+                    else "deepseek_auto_single_line"
                 )
                 logger.info(
-                    "剪贴板动作 | source=%s action=deepseek_auto_smart",
+                    "剪贴板动作 | source=%s action=%s",
                     source,
+                    action,
                 )
-                self._frame.set_status("DeepSeek 智能识别中...")
+                status = (
+                    "DeepSeek 智能识别中..."
+                    if multi_receiver
+                    else "DeepSeek 识别中..."
+                )
+                self._frame.set_status(status)
                 return
             lines = recognize_batch(normalized)
             if not lines:
@@ -314,7 +340,11 @@ class App:
                 len(lines),
             )
             return
-        if self._deepseek_enabled() and is_order_like(normalized):
+        if (
+            multi_receiver
+            and self._deepseek_enabled()
+            and is_order_like(normalized)
+        ):
             self._submit_ai_job("split_clipboard", "", receiver_text)
             logger.info(
                 "剪贴板动作 | source=%s action=deepseek_split_for_review",
@@ -931,9 +961,9 @@ class App:
     # ---------- DeepSeek 异步识别 ----------
 
     def _deepseek_enabled(self) -> bool:
-        """仅在显式启用 DeepSeek 时进入异步识别。"""
+        """存在 DeepSeek 配置时固定启用，不再读取旧开关状态。"""
         config = getattr(self, "_config", {}) or {}
-        return bool((config.get("deepseek") or {}).get("enabled", False))
+        return isinstance(config.get("deepseek"), dict)
 
     def _init_ai_recognition(self) -> None:
         """初始化 DeepSeek 协调器、后台线程和主线程轮询。"""
@@ -979,6 +1009,11 @@ class App:
         """在后台线程执行 DeepSeek 切分或识别，不访问 Tkinter。"""
         if operation == "split":
             return self._recognition_coordinator.split_receivers(receiver_text)
+        if operation == "recognize_line":
+            return self._recognition_coordinator.recognize_pair(
+                sender_text,
+                receiver_text,
+            )
         return self._recognition_coordinator.recognize_smart(
             sender_text,
             receiver_text,
@@ -993,7 +1028,12 @@ class App:
             "sender_text": str(sender_text or ""),
             "receiver_text": str(receiver_text or ""),
         }
-        operation = "split" if kind == "split_clipboard" else "recognize"
+        if kind == "split_clipboard":
+            operation = "split"
+        elif self._multi_receiver_single_text_enabled():
+            operation = "recognize_smart"
+        else:
+            operation = "recognize_line"
         self._ai_worker.submit(
             request_id,
             sender_text,

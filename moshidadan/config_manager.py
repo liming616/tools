@@ -192,6 +192,8 @@ def load_config() -> dict:
             lo, hi = CONFIG_RANGES[key]
             config[key] = max(lo, min(hi, config[key]))
 
+    # DeepSeek 固定启用，旧配置中的关闭状态自动修正
+    config.setdefault("deepseek", {})["enabled"] = True
     # 确保版本号最新
     config["version"] = CONFIG_VERSION
 
@@ -211,8 +213,9 @@ def save_config(config: dict) -> bool:
     Returns:
         True 表示保存成功
     """
-    # 补上版本号
-    config = dict(config)
+    # 补上固定启用状态和版本号
+    config = deepcopy(config)
+    config.setdefault("deepseek", {})["enabled"] = True
     config["version"] = CONFIG_VERSION
 
     return _write_config(config)

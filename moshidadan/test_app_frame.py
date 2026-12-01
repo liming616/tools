@@ -206,6 +206,11 @@ class AppFrameLogicTest(unittest.TestCase):
             receiver_text.mark_set("insert", "end-1c")
 
             frame = AppFrame.__new__(AppFrame)
+            frame._config = {
+                "default_sender": {
+                    "recognize_multi_receiver_single_text": True,
+                }
+            }
             frame._receiver_text = receiver_text
             frame.clipboard_get = mock.Mock(
                 return_value="张三\n13800138000\n北京市朝阳区xx路1号"
@@ -238,6 +243,36 @@ class AppFrameLogicTest(unittest.TestCase):
             messages = "\n".join(captured.output)
             self.assertIn("same_as_tail=True", messages)
             self.assertNotIn("13800138000", messages)
+        finally:
+            root.destroy()
+
+    def test_receiver_paste_collapses_when_multi_receiver_disabled(self):
+        """开关关闭时，直接粘贴应折叠为单行。"""
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            receiver_text = tk.Text(root)
+            receiver_text.insert("1.0", "李四 13900139000 上海市\n")
+            receiver_text.mark_set("insert", "end-1c")
+
+            frame = AppFrame.__new__(AppFrame)
+            frame._config = {
+                "default_sender": {
+                    "recognize_multi_receiver_single_text": False,
+                }
+            }
+            frame._receiver_text = receiver_text
+            frame.clipboard_get = mock.Mock(
+                return_value="张三\n13800138000\n北京市朝阳区xx路1号"
+            )
+
+            frame._on_receiver_paste()
+
+            self.assertEqual(
+                receiver_text.get("1.0", "end-1c"),
+                "李四 13900139000 上海市\n"
+                "张三 13800138000 北京市朝阳区xx路1号",
+            )
         finally:
             root.destroy()
 

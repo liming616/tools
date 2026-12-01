@@ -775,6 +775,15 @@ class AppFrame(tk.Tk):
         except tk.TclError:
             return "break"
         normalized = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+        config = getattr(self, "_config", {}) or {}
+        multi_receiver = bool(
+            ((config.get("default_sender") or {}).get(
+                "recognize_multi_receiver_single_text",
+                False,
+            ))
+        )
+        if not multi_receiver:
+            normalized = self._single_line(normalized)
         if not normalized.strip():
             return "break"
         try:

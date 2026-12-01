@@ -460,6 +460,12 @@ class MainV201Test(unittest.TestCase):
         app._frame.replace_sender_selection.assert_called_once_with("13900139000")
         app._frame.set_sender_text.assert_not_called()
 
+    def test_deepseek_is_always_enabled_even_with_legacy_false(self):
+        """旧配置关闭 DeepSeek 时，运行时仍应强制使用 DeepSeek。"""
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {"deepseek": {"enabled": False}}
+        self.assertTrue(app._deepseek_enabled())
+
     def test_auto_recognize_blocks_when_sender_config_incomplete(self):
         """回归：寄件框为空且寄件信息配置不完整时，阻断识别并提示配置。"""
         app = main_mod.App.__new__(main_mod.App)

@@ -46,6 +46,20 @@ class SenderConfigDialog(tk.Toplevel):
             "write",
             self._sync_item_count_check_text,
         )
+        self._multi_receiver_single_text_var = tk.BooleanVar(
+            value=bool(
+                default.get("recognize_multi_receiver_single_text", False)
+            )
+        )
+        self._multi_receiver_single_text_text = tk.StringVar(
+            value=self._multi_receiver_single_text_check_text(
+                self._multi_receiver_single_text_var.get()
+            )
+        )
+        self._multi_receiver_single_text_var.trace_add(
+            "write",
+            self._sync_multi_receiver_check_text,
+        )
         self._default_vars = {
             "寄件人姓名": tk.StringVar(value=default.get("sender_name", "")),
             "寄件人手机": tk.StringVar(value=default.get("sender_phone", "")),
@@ -86,6 +100,12 @@ class SenderConfigDialog(tk.Toplevel):
             variable=self._recognize_item_count_var,
             style="ItemCount.TCheckbutton",
         ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 2))
+        ttk.Checkbutton(
+            basics,
+            textvariable=self._multi_receiver_single_text_text,
+            variable=self._multi_receiver_single_text_var,
+            style="ItemCount.TCheckbutton",
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(2, 2))
         basics.grid_columnconfigure(1, weight=1)
         basics.grid_columnconfigure(3, weight=1)
 
@@ -149,6 +169,9 @@ class SenderConfigDialog(tk.Toplevel):
             "recognize_item_count": bool(
                 self._recognize_item_count_var.get()
             ),
+            "recognize_multi_receiver_single_text": bool(
+                self._multi_receiver_single_text_var.get()
+            ),
         }
 
     @staticmethod
@@ -206,4 +229,21 @@ class SenderConfigDialog(tk.Toplevel):
         style.map(
             "ItemCount.TCheckbutton",
             background=[("active", "#F3F3F3")],
+        )
+
+    @staticmethod
+    def _multi_receiver_single_text_check_text(enabled):
+        """生成单文本多联系人复选框显示文字。"""
+        return (
+            "√ 单文本多联系人识别"
+            if bool(enabled)
+            else "□ 单文本多联系人识别"
+        )
+
+    def _sync_multi_receiver_check_text(self, *_args):
+        """同步单文本多联系人复选框标记。"""
+        self._multi_receiver_single_text_text.set(
+            self._multi_receiver_single_text_check_text(
+                self._multi_receiver_single_text_var.get()
+            )
         )

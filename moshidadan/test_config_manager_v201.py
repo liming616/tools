@@ -1,7 +1,11 @@
 """config_manager v2.0.1 扩展测试：温层默认值 + 流向策略读取。"""
+import json
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -91,3 +95,39 @@ class ConfigMigrationV4Test(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeepSeekEnabledCompatibilityTest(unittest.TestCase):
+    """DeepSeek 固定启用后的旧配置兼容测试。"""
+
+    def test_load_config_forces_deepseek_enabled(self):
+        import config_manager
+
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "version": config_manager.CONFIG_VERSION,
+                        "deepseek": {"enabled": False},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(config_manager, "CONFIG_FILE", str(config_path)):
+                config = config_manager.load_config()
+            self.assertTrue(config["deepseek"]["enabled"])
+
+    def test_save_config_forces_deepseek_enabled(self):
+        import config_manager
+
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "config.json"
+            with mock.patch.object(config_manager, "CONFIG_FILE", str(config_path)):
+                self.assertTrue(
+                    config_manager.save_config(
+                        {"deepseek": {"enabled": False}}
+                    )
+                )
+            saved = json.loads(config_path.read_text(encoding="utf-8"))
+            self.assertTrue(saved["deepseek"]["enabled"])

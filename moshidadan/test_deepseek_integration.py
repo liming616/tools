@@ -45,7 +45,12 @@ class DeepSeekIntegrationTest(unittest.TestCase):
     def test_auto_off_clipboard_submits_split_job(self):
         app = main_mod.App.__new__(main_mod.App)
         app._auto_recognize = False
-        app._config = {"deepseek": {"enabled": True}}
+        app._config = {
+            "deepseek": {"enabled": True},
+            "default_sender": {
+                "recognize_multi_receiver_single_text": True,
+            },
+        }
         app._frame = mock.Mock()
         app._frame.get_focus_target.return_value = "receiver"
         app._submit_ai_job = mock.Mock()
@@ -61,6 +66,93 @@ class DeepSeekIntegrationTest(unittest.TestCase):
             "张三 13800138000 北京市朝阳区\n李四 13900139000 上海市浦东新区",
         )
         app._frame.append_receiver.assert_not_called()
+
+    def test_auto_off_without_multi_receiver_append_single_line(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = False
+        app._config = {
+            "deepseek": {"enabled": True},
+            "default_sender": {
+                "recognize_multi_receiver_single_text": False,
+            },
+        }
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+        app._submit_ai_job = mock.Mock()
+
+        app.handle_clipboard_text(
+            "张三 13800138000 北京市朝阳区\n"
+            "李四 13900139000 上海市浦东新区"
+        )
+
+        app._submit_ai_job.assert_not_called()
+        app._frame.append_receiver.assert_called_once_with(
+            "张三 13800138000 北京市朝阳区 李四 13900139000 上海市浦东新区"
+        )
+
+    def test_auto_on_without_multi_receiver_uses_single_line(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._auto_recognize = True
+        app._config = {
+            "deepseek": {"enabled": True},
+            "default_sender": {
+                "recognize_multi_receiver_single_text": False,
+            },
+        }
+        app._frame = mock.Mock()
+        app._frame.get_focus_target.return_value = "receiver"
+        app._frame.get_sender_text.return_value = "王五 13700137000 北京市"
+        app._recognition_config_ready = mock.Mock(return_value=True)
+        app._submit_ai_job = mock.Mock()
+
+        app.handle_clipboard_text(
+            "张三 13800138000 北京市朝阳区\n"
+            "李四 13900139000 上海市浦东新区"
+        )
+
+        app._submit_ai_job.assert_called_once_with(
+            "auto",
+            "王五 13700137000 北京市",
+            "张三 13800138000 北京市朝阳区 李四 13900139000 上海市浦东新区",
+        )
+
+    def test_submit_ai_job_uses_line_mode_when_multi_receiver_disabled(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {
+            "deepseek": {"enabled": True},
+            "default_sender": {
+                "recognize_multi_receiver_single_text": False,
+            },
+        }
+        app._ai_worker = mock.Mock()
+        app._pending_ai_jobs = {}
+        app._ai_request_seq = 0
+
+        app._submit_ai_job("manual", "", "张三\n李四")
+
+        self.assertEqual(
+            app._ai_worker.submit.call_args.kwargs["operation"],
+            "recognize_line",
+        )
+
+    def test_submit_ai_job_uses_smart_mode_when_multi_receiver_enabled(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {
+            "deepseek": {"enabled": True},
+            "default_sender": {
+                "recognize_multi_receiver_single_text": True,
+            },
+        }
+        app._ai_worker = mock.Mock()
+        app._pending_ai_jobs = {}
+        app._ai_request_seq = 0
+
+        app._submit_ai_job("manual", "", "张三 李四")
+
+        self.assertEqual(
+            app._ai_worker.submit.call_args.kwargs["operation"],
+            "recognize_smart",
+        )
 
     def test_split_outcome_appends_auditable_lines(self):
         app = main_mod.App.__new__(main_mod.App)
@@ -163,7 +255,12 @@ class PackagingLayoutTest(unittest.TestCase):
     def test_auto_multiline_clipboard_stays_raw_for_one_smart_recognition(self):
         app = main_mod.App.__new__(main_mod.App)
         app._auto_recognize = True
-        app._config = {"deepseek": {"enabled": True}}
+        app._config = {
+            "deepseek": {"enabled": True},
+            "default_sender": {
+                "recognize_multi_receiver_single_text": True,
+            },
+        }
         app._frame = mock.Mock()
         app._frame.get_focus_target.return_value = "receiver"
         app._frame.get_sender_text.return_value = "王五 13700137000 北京市"

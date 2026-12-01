@@ -27,30 +27,15 @@ class DeepSeekConfigDialog(tk.Toplevel):
         container = ttk.Frame(self, padding=16)
         container.pack(fill=tk.BOTH, expand=True)
 
-        self._enabled_var = tk.BooleanVar(value=bool(cfg.get("enabled", True)))
         self._model_var = tk.StringVar(value=cfg.get("model", "deepseek-flash"))
         self._timeout_var = tk.StringVar(value=str(cfg.get("timeout_seconds", 25)))
         self._key_var = tk.StringVar(value="")
         self._show_key_var = tk.BooleanVar(value=False)
-        self._enabled_check_text = tk.StringVar(
-            value=self._check_text(
-                "启用 DeepSeek 优先识别",
-                self._enabled_var.get(),
-            )
-        )
         self._show_key_check_text = tk.StringVar(
             value=self._check_text("显示 API Key", self._show_key_var.get())
         )
-        self._enabled_var.trace_add("write", self._sync_enabled_check_text)
         self._show_key_var.trace_add("write", self._sync_show_key_check_text)
         self._configure_check_style()
-
-        ttk.Checkbutton(
-            container,
-            textvariable=self._enabled_check_text,
-            variable=self._enabled_var,
-            style="DeepSeekCheck.TCheckbutton",
-        ).pack(anchor="w", pady=4)
 
         source = "用户自定义 Key" if cfg.get("api_key_enc") else "内置 Key 或未配置"
         ttk.Label(container, text="当前来源：" + source).pack(anchor="w", pady=(8, 2))
@@ -108,7 +93,6 @@ class DeepSeekConfigDialog(tk.Toplevel):
     def _read_form(self) -> dict:
         """读取并校验当前表单值。"""
         return {
-            "enabled": self._enabled_var.get(),
             "model": self._model_var.get().strip(),
             "timeout_seconds": int(self._timeout_var.get().strip() or "25"),
             "user_api_key": self._key_var.get().strip(),
@@ -134,6 +118,7 @@ class DeepSeekConfigDialog(tk.Toplevel):
         key = values.pop("user_api_key")
         cfg = self._config.setdefault("deepseek", {})
         cfg.update(values)
+        cfg["enabled"] = True
         cfg["thinking_enabled"] = False
         cfg.setdefault("base_url", "https://api.deepseek.com")
         cfg.setdefault("cooldown_seconds", 60)
@@ -170,15 +155,6 @@ class DeepSeekConfigDialog(tk.Toplevel):
     def _check_text(label, enabled):
         """生成 DeepSeek 复选框的方框或对钩文字。"""
         return ("√ " if bool(enabled) else "□ ") + str(label)
-
-    def _sync_enabled_check_text(self, *_args):
-        """同步启用 DeepSeek 复选框标记。"""
-        self._enabled_check_text.set(
-            self._check_text(
-                "启用 DeepSeek 优先识别",
-                self._enabled_var.get(),
-            )
-        )
 
     def _sync_show_key_check_text(self, *_args):
         """同步显示 API Key 复选框标记。"""

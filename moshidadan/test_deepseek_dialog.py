@@ -8,7 +8,7 @@ from deepseek_dialog import DeepSeekConfigDialog
 
 class DeepSeekDialogLogicTest(unittest.TestCase):
     def test_apply_user_key_encrypts_and_sets_cipher(self):
-        config = {"deepseek": {"enabled": True, "api_key_enc": ""}}
+        config = {"deepseek": {"enabled": False, "api_key_enc": ""}}
         saved = {}
         dialog = DeepSeekConfigDialog.__new__(DeepSeekConfigDialog)
         dialog._config = config
@@ -16,7 +16,6 @@ class DeepSeekDialogLogicTest(unittest.TestCase):
         dialog._on_save = lambda value: saved.update(value)
         dialog._read_form = mock.Mock(
             return_value={
-                "enabled": True,
                 "model": "deepseek-flash",
                 "thinking_enabled": True,
                 "timeout_seconds": 25,
@@ -27,6 +26,7 @@ class DeepSeekDialogLogicTest(unittest.TestCase):
         with mock.patch("deepseek_dialog.encrypt_api_key", return_value="encrypted-value"):
             dialog._on_confirm()
         self.assertEqual(saved["deepseek"]["api_key_cipher"], "aes-256-gcm-v1")
+        self.assertTrue(saved["deepseek"]["enabled"])
         self.assertFalse(saved["deepseek"]["thinking_enabled"])
         self.assertEqual(saved["deepseek"]["api_key_enc"], "encrypted-value")
         dialog.destroy.assert_called_once()
@@ -47,10 +47,10 @@ class DeepSeekDialogLogicTest(unittest.TestCase):
 
 
     def test_check_text_uses_square_and_checkmark(self):
-        """DeepSeek 复选框应显示方框或对钩，不能显示叉号。"""
+        """显示 Key 复选框应显示方框或对钩，不能显示叉号。"""
         self.assertEqual(
-            DeepSeekConfigDialog._check_text("启用 DeepSeek 优先识别", False),
-            "□ 启用 DeepSeek 优先识别",
+            DeepSeekConfigDialog._check_text("显示 API Key", False),
+            "□ 显示 API Key",
         )
         self.assertEqual(
             DeepSeekConfigDialog._check_text("显示 API Key", True),
@@ -61,33 +61,27 @@ class DeepSeekDialogLogicTest(unittest.TestCase):
             DeepSeekConfigDialog._check_text("显示 API Key", True),
         )
 
-    def test_dialog_check_text_updates_with_variables(self):
-        """启用和显示 Key 的文字应随 BooleanVar 自动同步。"""
+    def test_dialog_removes_enabled_option_and_keeps_show_key(self):
+        """DeepSeek 启用选项应移除，显示 Key 选项仍正常同步。"""
         root = tk.Tk()
         root.withdraw()
         try:
             dialog = DeepSeekConfigDialog(
                 root,
-                {"deepseek": {"enabled": True}},
+                {"deepseek": {"enabled": False}},
                 b"a" * 32,
                 on_save=None,
             )
-            self.assertEqual(
-                dialog._enabled_check_text.get(),
-                "√ 启用 DeepSeek 优先识别",
-            )
+            self.assertFalse(hasattr(dialog, "_enabled_var"))
+            self.assertFalse(hasattr(dialog, "_enabled_check_text"))
+            self.assertNotIn("enabled", dialog._read_form())
             self.assertEqual(
                 dialog._show_key_check_text.get(),
                 "□ 显示 API Key",
             )
 
-            dialog._enabled_var.set(False)
             dialog._show_key_var.set(True)
 
-            self.assertEqual(
-                dialog._enabled_check_text.get(),
-                "□ 启用 DeepSeek 优先识别",
-            )
             self.assertEqual(
                 dialog._show_key_check_text.get(),
                 "√ 显示 API Key",
