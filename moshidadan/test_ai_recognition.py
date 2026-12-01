@@ -491,6 +491,36 @@ class RecognitionCoordinatorTest(unittest.TestCase):
 
         self.assertEqual(outcome.receiver_rows[0]["item_count"], "5")
 
+    def test_deepseek_packaging_range_keeps_count_and_full_product_note(self):
+        source = "李四 13900139000 上海市浦东新区 5箱芒果4-6个装"
+        payload = {
+            "sender": {},
+            "receivers": [
+                {
+                    "source_text": source,
+                    "name": "李四",
+                    "phone": "13900139000",
+                    "landline": "",
+                    "full_address": "上海市浦东新区",
+                    "unmatched_text": "",
+                    "confidence": 0.9,
+                }
+            ],
+        }
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(payload),
+            lambda text: {},
+            lambda text: [{}],
+        )
+
+        outcome = coordinator.recognize_smart("", source)
+
+        row = outcome.receiver_rows[0]
+        self.assertEqual(row["item_count"], "5")
+        self.assertEqual(row["notes"], "5箱芒果4-6个装")
+
     def test_ungrounded_ai_address_is_left_empty_instead_of_local_fallback(self):
         payload = self._payload()
         payload["receivers"][0]["full_address"] = "上海市浦东新区xx路2号"

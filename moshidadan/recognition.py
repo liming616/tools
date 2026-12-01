@@ -17,6 +17,28 @@ _ITEM_QTY_RE = re.compile(
     r"(?:[xX*×]\s*(\d+)|(\d+)\s*[" + _MEASURE_WORDS + r"]|"
     r"([" + _CN_NUM_CHARS + r"]+)\s*[" + _MEASURE_WORDS + r"])"
 )
+_NUMBER_TOKEN = r"(?:\d+|[" + _CN_NUM_CHARS + r"]+)"
+_RANGE_SEPARATOR = r"(?:-|~|～|至|到)"
+_PACKAGING_RANGE_RE = re.compile(
+    r"(?:每\s*[" + _MEASURE_WORDS + r"]\s*)?"
+    + _NUMBER_TOKEN
+    + r"\s*"
+    + _RANGE_SEPARATOR
+    + r"\s*"
+    + _NUMBER_TOKEN
+    + r"\s*["
+    + _MEASURE_WORDS
+    + r"](?:\s*装|/["
+    + _MEASURE_WORDS
+    + r"])?"
+)
+_PACKAGING_UNIT_SPEC_RE = re.compile(
+    r"(?:(?:规格|净含量|单果)\s*[：:]?\s*)?"
+    + _NUMBER_TOKEN
+    + r"\s*["
+    + _MEASURE_WORDS
+    + r"]\s*装"
+)
 
 
 def normalize_text(text: str) -> str:
@@ -35,6 +57,10 @@ def recognize_line(line: str) -> dict:
         for item in (getattr(parsed, "items", []) or [])
         if str(item.get("raw") or item.get("name") or "").strip()
     ]
+    packaging_spec_texts = _uncovered_packaging_specs(
+        raw_item_texts,
+        [value for _, _, value in find_packaging_specs(line)],
+    )
     fields = {
         "name": (parsed.name or "").strip(),
         "phone": (parsed.phone or "").strip(),
@@ -49,9 +75,58 @@ def recognize_line(line: str) -> dict:
         "temperature_layer": "",
         "payment_method": "",
         "item_count": extract_item_count(line),
-        "notes": merge_note_fragments(parsed.notes, *raw_item_texts),
+        "notes": merge_note_fragments(
+            parsed.notes,
+            *raw_item_texts,
+            *packaging_spec_texts,
+        ),
     }
     return fields
+
+
+def find_packaging_specs(text: str) -> list:
+    """返回商品包装规格区间 [(start, end, value)]。"""
+    value = str(text or "")
+    spans = []
+    for pattern in (_PACKAGING_RANGE_RE, _PACKAGING_UNIT_SPEC_RE):
+        for match in pattern.finditer(value):
+            spans.append((match.start(), match.end(), match.group(0).strip()))
+    spans.sort(key=lambda item: (item[0], item[1]))
+    merged = []
+    for start, end, raw in spans:
+        if merged and start < merged[-1][1]:
+            old_start, old_end, old_text = merged[-1]
+            merged[-1] = (old_start, max(old_end, end), old_text)
+        else:
+            merged.append((start, end, raw))
+    return merged
+
+
+def _uncovered_packaging_specs(item_fragments, spec_fragments):
+    """过滤已经包含在完整商品原文中的规格片段。"""
+    items = [str(item or "").strip() for item in item_fragments]
+    uncovered = []
+    for spec in spec_fragments:
+        value = str(spec or "").strip()
+        if value and not any(value in item for item in items):
+            uncovered.append(value)
+    return uncovered
+
+
+def merge_product_text_into_notes(notes: str, source_text: str) -> str:
+    """将商品原文和包装规格补入备注，自动去重。"""
+    source = str(source_text or "")
+    parsed = parse_order_safe(source)
+    item_fragments = [
+        str(item.get("raw") or item.get("name") or "").strip()
+        for item in (getattr(parsed, "items", []) or [])
+        if str(item.get("raw") or item.get("name") or "").strip()
+    ]
+    spec_fragments = _uncovered_packaging_specs(
+        item_fragments,
+        [value for _, _, value in find_packaging_specs(source)],
+    )
+    return merge_note_fragments(notes, *item_fragments, *spec_fragments)
 
 
 def extract_item_count(text: str) -> str:
@@ -66,8 +141,14 @@ def extract_item_count(text: str) -> str:
         unique_values = set(explicit_values)
         return str(explicit_values[0]) if len(unique_values) == 1 else ""
 
+    packaging_specs = find_packaging_specs(value)
     total = 0
     for match in _ITEM_QTY_RE.finditer(value):
+        if any(
+            match.start() < spec_end and match.end() > spec_start
+            for spec_start, spec_end, _ in packaging_specs
+        ):
+            continue
         raw_count = match.group(1) or match.group(2) or match.group(3) or ""
         count = _parse_count_value(raw_count)
         if count is not None and count > 0:

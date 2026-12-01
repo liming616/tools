@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from address_parser import parse_address_safe
 from deepseek_client import DeepSeekResponseError
-from recognition import extract_item_count
+from recognition import extract_item_count, merge_product_text_into_notes
 from source_consistency import is_grounded_value, normalize_consistency_text
 
 SYSTEM_PROMPT = """
@@ -15,6 +15,7 @@ sender_text 只能产生寄件人字段，receiver_text 只能产生收件人字
 手机号、座机、姓名、完整地址必须逐字来自对应原文。
 不要输出省、市、区县，只输出 full_address。
 无法确定的字段输出空字符串。
+商品名称、包装规格、规格范围和数量描述不能作为核心字段时，必须完整放入 unmatched_text。
 receiver_text 的每个非空行都是一条独立收件人订单。
 receivers 的数量和顺序必须与 receiver_lines 完全一致，每个接收人只能对应一个 source_indexes。
 第 i 个接收人的 source_indexes 必须是 [i]。
@@ -40,6 +41,7 @@ SMART_SYSTEM_PROMPT = """
 只抽取原文中存在的字段，不补造、不推断、不改写。
 每个收件人必须返回对应 source_text，source_text 必须逐字来自输入原文。
 手机号、座机、姓名、完整地址必须来自对应 source_text。
+商品名称、包装规格、规格范围和数量描述不能作为核心字段时，必须完整放入 unmatched_text。
 无法确定的字段输出空字符串。
 严格输出 json。JSON 示例：
 {
@@ -553,6 +555,7 @@ class RecognitionCoordinator:
             notes = source_text
         elif not is_grounded_value("unmatched_text", notes, source_text):
             notes = str(local_row.get("notes") or "").strip()
+        notes = merge_product_text_into_notes(notes, source_text)
         parsed = parse_address_safe(full_address)
         row = {
             "name": name,

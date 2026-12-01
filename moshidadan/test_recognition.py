@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from recognition import (
     extract_item_count,
+    find_packaging_specs,
     normalize_multiline_text,
     normalize_text,
     recognize_line,
@@ -80,11 +81,34 @@ class RecognitionTest(unittest.TestCase):
     def test_item_count_does_not_count_unquantified_items(self):
         self.assertEqual(extract_item_count("苹果 香蕉"), "")
 
+    def test_recognize_line_keeps_full_product_text_in_notes(self):
+        fields = recognize_line(
+            "张三 13800138000 北京市朝阳区xx路1号 5箱芒果4-6个装"
+        )
+        self.assertEqual(fields["item_count"], "5")
+        self.assertEqual(fields["notes"], "5箱芒果4-6个装")
+
     def test_recognize_line_returns_item_count(self):
         fields = recognize_line(
             "张三 13800138000 北京市朝阳区xx路1号 苹果x2 香蕉x3"
         )
         self.assertEqual(fields["item_count"], "5")
+
+    def test_packaging_range_is_not_counted_as_item_quantity(self):
+        self.assertEqual(extract_item_count("5箱芒果4-6个装"), "5")
+
+    def test_quantity_range_after_each_measure_is_not_counted(self):
+        self.assertEqual(extract_item_count("5箱芒果 每箱4-6个"), "5")
+
+    def test_quantity_range_with_slash_unit_is_not_counted(self):
+        self.assertEqual(extract_item_count("4至6个/箱 5箱芒果"), "5")
+
+    def test_single_packaging_spec_is_not_a_total_count(self):
+        self.assertEqual(extract_item_count("6个装苹果"), "")
+
+    def test_find_packaging_specs_returns_full_spec_text(self):
+        specs = find_packaging_specs("5箱芒果4-6个装")
+        self.assertEqual([value for _, _, value in specs], ["4-6个装"])
 
     def test_product_and_explicit_note_are_not_duplicated(self):
         """商品标签同时吞入备注时，最终备注只能保留一次。"""
