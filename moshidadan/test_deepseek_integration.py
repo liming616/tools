@@ -42,6 +42,95 @@ class DeepSeekIntegrationTest(unittest.TestCase):
             "auto", "王五 13700137000 北京市", "李四 13900139000 上海市"
         )
 
+    def test_repeated_manual_recognize_while_pending_submits_once(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {
+            "deepseek": {
+                "enabled": True,
+                "timeout_seconds": 25,
+                "max_retries": 1,
+            }
+        }
+        app._frame = mock.Mock()
+        app._frame.get_receiver_text.return_value = "张三 13800138000 北京市朝阳区"
+        app._frame.get_sender_text.return_value = "李四 13900139000 上海市"
+        app._ensure_recognition_config = mock.Mock(return_value=True)
+        app._submit_ai_job = mock.Mock()
+        app._manual_recognition_signature = ""
+        app._manual_recognition_lock_until = 0.0
+
+        app._on_recognize()
+        app._on_recognize()
+
+        app._submit_ai_job.assert_called_once_with(
+            "manual",
+            "李四 13900139000 上海市",
+            "张三 13800138000 北京市朝阳区",
+        )
+        app._frame.set_recognize_button_state.assert_called_once_with(False)
+
+    def test_manual_recognition_lock_failure_releases_button(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._frame = mock.Mock()
+        app._manual_recognition_signature = "abc"
+        app._manual_recognition_lock_until = 9999999999.0
+        outcome = RecognitionOutcome(
+            sender_fields={},
+            receiver_rows=[],
+            source="error",
+            warnings=["DeepSeek 识别失败"],
+        )
+
+        app._apply_recognition_outcome("manual", outcome)
+
+        self.assertEqual(app._manual_recognition_signature, "")
+        self.assertEqual(app._manual_recognition_lock_until, 0.0)
+        app._frame.set_recognize_button_state.assert_called_once_with(True)
+
+    def test_manual_recognition_lock_success_releases_button(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._frame = mock.Mock()
+        app._row_data = []
+        app._sender_mgr = mock.Mock()
+        app._sender_mgr.get_selected_sender_fields.return_value = {}
+        app._merge_fields = mock.Mock(return_value={"name": "李四"})
+        app._append_row = mock.Mock()
+        app._manual_recognition_signature = "abc"
+        app._manual_recognition_lock_until = 9999999999.0
+        outcome = RecognitionOutcome(
+            sender_fields={},
+            receiver_rows=[{"name": "李四"}],
+            source="deepseek",
+            warnings=[],
+        )
+
+        app._apply_recognition_outcome("manual", outcome)
+
+        self.assertEqual(app._manual_recognition_signature, "")
+        app._frame.set_recognize_button_state.assert_called_once_with(True)
+
+    def test_manual_recognition_lock_timeout_is_ninety_seconds(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._config = {
+            "deepseek": {
+                "enabled": True,
+                "timeout_seconds": 25,
+                "max_retries": 1,
+            }
+        }
+        self.assertEqual(app._manual_recognition_lock_timeout(), 90)
+
+    def test_expired_manual_recognition_lock_is_released(self):
+        app = main_mod.App.__new__(main_mod.App)
+        app._frame = mock.Mock()
+        app._manual_recognition_signature = "legacy"
+        app._manual_recognition_lock_until = 1.0
+
+        app._expire_manual_recognition_lock_if_needed(now=1000.0)
+
+        self.assertEqual(app._manual_recognition_signature, "")
+        app._frame.set_recognize_button_state.assert_called_once_with(True)
+
     def test_auto_off_clipboard_submits_split_job(self):
         app = main_mod.App.__new__(main_mod.App)
         app._auto_recognize = False

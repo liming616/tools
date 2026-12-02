@@ -110,6 +110,8 @@ class App:
         self._last_handled_clipboard_hash = ""
         self._last_handled_clipboard_at = 0.0
         self._last_clipboard_source = ""
+        self._manual_recognition_signature = ""
+        self._manual_recognition_lock_until = 0.0
 
         self._restore_saved_data()
         self._refresh_sender_config_status(len(self._row_data))
@@ -509,7 +511,40 @@ class App:
         if not self._ensure_recognition_config("文本识别"):
             return
         if self._deepseek_enabled():
-            self._submit_ai_job("manual", self._frame.get_sender_text(), text)
+            sender_text = self._frame.get_sender_text()
+            signature = self._manual_recognition_signature_value(
+                sender_text,
+                text,
+            )
+            now = time.time()
+            self._expire_manual_recognition_lock_if_needed(now)
+            if (
+                getattr(self, "_manual_recognition_signature", "")
+                and now < float(
+                    getattr(self, "_manual_recognition_lock_until", 0.0)
+                )
+            ):
+                logger.info(
+                    "文本识别防重 | ignored=True text_hash=%s",
+                    signature,
+                )
+                self._frame.set_status("文本识别进行中，请稍候")
+                return
+            self._manual_recognition_signature = signature
+            self._manual_recognition_lock_until = (
+                now + self._manual_recognition_lock_timeout()
+            )
+            self._frame.set_recognize_button_state(False)
+            logger.info(
+                "文本识别防重 | acquired=True text_hash=%s timeout=%d",
+                signature,
+                self._manual_recognition_lock_timeout(),
+            )
+            try:
+                self._submit_ai_job("manual", sender_text, text)
+            except Exception:
+                self._release_manual_recognition_lock()
+                raise
             self._frame.set_status("DeepSeek 识别中...")
             return
         sender_fields = self._resolve_current_recognition_sender_fields()
@@ -1043,6 +1078,7 @@ class App:
 
     def _poll_ai_results(self) -> None:
         """主线程轮询后台识别结果。"""
+        self._expire_manual_recognition_lock_if_needed()
         while True:
             result = self._ai_worker.poll_result()
             if result is None:
@@ -1063,6 +1099,8 @@ class App:
                 elif self._deepseek_enabled():
                     if kind == "auto":
                         self._preserve_auto_input_for_review(job)
+                    if kind == "manual":
+                        self._release_manual_recognition_lock()
                     self._frame.set_status("DeepSeek 识别失败，未使用本地兜底")
                 else:
                     self._apply_local_fallback(job)
@@ -1075,6 +1113,50 @@ class App:
                 self._apply_recognition_outcome(kind, outcome)
         if self._frame.winfo_exists():
             self._frame.after(100, self._poll_ai_results)
+
+    @staticmethod
+    def _manual_recognition_signature_value(sender_text, receiver_text):
+        """生成手动识别内容签名，不包含明文。"""
+        combined = normalize_text(sender_text) + "\x1f" + normalize_text(receiver_text)
+        return text_fingerprint(combined)
+
+    def _manual_recognition_lock_timeout(self) -> int:
+        """返回防重锁兜底时间，默认至少 90 秒。"""
+        config = getattr(self, "_config", {}) or {}
+        deepseek = config.get("deepseek") or {}
+        timeout = max(1, int(deepseek.get("timeout_seconds", 25)))
+        retries = max(0, int(deepseek.get("max_retries", 1)))
+        computed = (timeout + 2) * (retries + 1) + 10
+        return int(max(90, min(120, computed)))
+
+    def _release_manual_recognition_lock(self) -> None:
+        """释放手动识别防重锁并恢复按钮。"""
+        had_lock = bool(getattr(self, "_manual_recognition_signature", ""))
+        self._manual_recognition_signature = ""
+        self._manual_recognition_lock_until = 0.0
+        frame = getattr(self, "_frame", None)
+        if frame is not None:
+            frame.set_recognize_button_state(True)
+        if had_lock:
+            logger.info("文本识别防重 | released=True")
+
+    def _expire_manual_recognition_lock_if_needed(self, now=None) -> None:
+        """超时未返回结果时自动释放防重锁。"""
+        signature = str(
+            getattr(self, "_manual_recognition_signature", "") or ""
+        )
+        if not signature:
+            return
+        current = time.time() if now is None else float(now)
+        lock_until = float(
+            getattr(self, "_manual_recognition_lock_until", 0.0) or 0.0
+        )
+        if current >= lock_until:
+            logger.info(
+                "文本识别防重 | timeout=True text_hash=%s",
+                signature,
+            )
+            self._release_manual_recognition_lock()
 
     def _apply_split_outcome(self, job: dict, outcome: SplitOutcome) -> None:
         """把智能切分结果放入收件框，失败时保留原文供人工审核。"""
@@ -1128,6 +1210,7 @@ class App:
             self._append_row(self._merge_fields(fields, sender_fields))
         if kind == "manual":
             self._frame.clear_receiver_text()
+            self._release_manual_recognition_lock()
         self._frame.set_status("DeepSeek 不可用，已使用本地识别")
 
     def _apply_recognition_outcome(self, kind, outcome: RecognitionOutcome, job=None) -> None:
@@ -1135,6 +1218,8 @@ class App:
         if outcome.source == "error":
             if kind == "auto" and job is not None:
                 self._preserve_auto_input_for_review(job)
+            if kind == "manual":
+                self._release_manual_recognition_lock()
             message = outcome.warnings[0] if outcome.warnings else "DeepSeek 识别失败"
             self._frame.set_status(message)
             return
@@ -1149,6 +1234,7 @@ class App:
             self._append_row(self._merge_fields(fields, sender_fields))
         if kind == "manual":
             self._frame.clear_receiver_text()
+            self._release_manual_recognition_lock()
         status = "已识别 " + str(len(self._row_data)) + " 条"
         if outcome.warnings:
             if outcome.source == "local":

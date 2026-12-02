@@ -293,6 +293,24 @@ class AppFrameLogicTest(unittest.TestCase):
             root.destroy()
 
 
+    def test_set_recognize_button_state_updates_button(self):
+        """识别期间按钮应禁用并显示处理中，结束后恢复。"""
+        frame = AppFrame.__new__(AppFrame)
+        frame._recognize_btn = mock.Mock()
+
+        frame.set_recognize_button_state(False)
+        frame._recognize_btn.configure.assert_called_with(
+            state=tk.DISABLED,
+            text="识别中...",
+        )
+
+        frame._recognize_btn.configure.reset_mock()
+        frame.set_recognize_button_state(True)
+        frame._recognize_btn.configure.assert_called_with(
+            state=tk.NORMAL,
+            text="文本识别",
+        )
+
     def test_set_auto_recognize_state_updates_ui_without_callback(self):
         """同步自动识别开关时不得再次触发业务回调。"""
         frame = AppFrame.__new__(AppFrame)

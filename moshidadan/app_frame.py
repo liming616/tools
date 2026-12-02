@@ -223,8 +223,13 @@ class AppFrame(tk.Tk):
         action_row.pack(fill=tk.X, padx=pad, pady=(0, 8))
         ttk.Button(action_row, text="删除数据", style="Outline.TButton",
                    command=lambda: self._fire(self.on_delete_selected)).pack(side=tk.LEFT)
-        ttk.Button(action_row, text="文本识别", style="Recognize.TButton",
-                   command=lambda: self._fire(self.on_recognize)).pack(side=tk.RIGHT)
+        self._recognize_btn = ttk.Button(
+            action_row,
+            text="文本识别",
+            style="Recognize.TButton",
+            command=lambda: self._fire(self.on_recognize),
+        )
+        self._recognize_btn.pack(side=tk.RIGHT)
 
         # 列表区
         table_wrap = ttk.Frame(self, style="Card.TFrame")
@@ -795,3 +800,13 @@ class AppFrame(tk.Tk):
         except tk.TclError:
             pass
         return "break"
+
+    def set_recognize_button_state(self, enabled: bool) -> None:
+        """同步文本识别按钮状态。"""
+        button = getattr(self, "_recognize_btn", None)
+        if button is None:
+            return
+        button.configure(
+            state=tk.NORMAL if enabled else tk.DISABLED,
+            text="文本识别" if enabled else "识别中...",
+        )
