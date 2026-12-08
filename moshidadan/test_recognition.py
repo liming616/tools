@@ -120,6 +120,21 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(fields["notes"].count("周末配送"), 1)
         self.assertIn("文件x2", fields["notes"])
 
+    def test_city_only_address_and_phone_name_are_separated_from_notes(self):
+        """回归：城市开头地址、粘连姓名和商品必须归入正确字段。"""
+        fields = recognize_line(
+            "2箱中果，沈阳市皇姑区昆山西路148-4号，15640300099无忧小草"
+        )
+
+        self.assertEqual(fields["name"], "无忧小草")
+        self.assertEqual(fields["phone"], "15640300099")
+        self.assertEqual(
+            fields["full_address"],
+            "沈阳市皇姑区昆山西路148-4号",
+        )
+        self.assertEqual(fields["notes"], "2箱中果")
+        self.assertEqual(fields["item_count"], "2")
+
 
 if __name__ == "__main__":
     unittest.main()

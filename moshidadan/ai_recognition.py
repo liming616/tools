@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from address_parser import parse_address_safe
 from deepseek_client import DeepSeekResponseError
+from parser import parse_order_safe
 from recognition import extract_item_count, merge_product_text_into_notes
 from source_consistency import is_grounded_value, normalize_consistency_text
 
@@ -548,6 +549,15 @@ class RecognitionCoordinator:
             "full_address",
         )
         ai_core_present = bool(name or phone or landline or full_address)
+        local_order = parse_order_safe(source_text) if ai_core_present else None
+        if local_order:
+            if not name:
+                name = str(local_order.name or "").strip()
+            full_address = self._prefer_complete_address(
+                full_address,
+                local_order.address,
+                source_text,
+            )
         if not ai_core_present:
             warnings.append("DeepSeek 未返回有效收件人信息，原文已放入备注")
         notes = str(ai_row.get("unmatched_text") or "").strip()
@@ -571,3 +581,28 @@ class RecognitionCoordinator:
             "notes": notes,
         }
         return row, warnings
+
+    @staticmethod
+    def _prefer_complete_address(ai_address, local_address, source_text):
+        """AI 地址截断或缺失时，使用同源且更完整的本地候选。"""
+        ai_value = str(ai_address or "").strip()
+        local_value = str(local_address or "").strip()
+        if not local_value or not is_grounded_value(
+            "full_address",
+            local_value,
+            source_text,
+        ):
+            return ai_value
+        if not ai_value:
+            return local_value
+
+        ai_normalized = normalize_consistency_text(ai_value)
+        local_normalized = normalize_consistency_text(local_value)
+        if (
+            ai_normalized
+            and local_normalized
+            and ai_normalized in local_normalized
+            and len(ai_normalized) < len(local_normalized)
+        ):
+            return local_value
+        return ai_value

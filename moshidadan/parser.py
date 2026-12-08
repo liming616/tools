@@ -83,7 +83,7 @@ PROVINCES = "北京|天津|上海|重庆|河北|山西|辽宁|吉林|黑龙江|�
 # 地址允许的中隔与门牌符号，保留原文参与完整地址识别
 ADDRESS_BODY_CHARS = r"一-龥\dA-Za-z·•・.．#/－\-"
 RE_ADDRESS_PROVINCE = re.compile(
-    rf'((?:{PROVINCES})(?:省|市|自治区|特别行政区)?[{ADDRESS_BODY_CHARS}]+(?:市|区|县|镇|乡|村|路|街|道|巷|号|楼|栋|单元|室|层|座|弄|园|苑|小区|大厦|广场|公寓|花园)[{ADDRESS_BODY_CHARS}]*)'
+    rf'(?<![一-龥A-Za-z0-9])((?:{PROVINCES})(?:省|市|自治区|特别行政区)?[{ADDRESS_BODY_CHARS}]+(?:市|区|县|镇|乡|村|路|街|道|巷|号|楼|栋|单元|室|层|座|弄|园|苑|小区|大厦|广场|公寓|花园)[{ADDRESS_BODY_CHARS}]*)'
 )
 
 # 商品行模式
@@ -252,6 +252,7 @@ def parse_order(text: str) -> OrderInfo:
     text = text.strip()
     order = OrderInfo(raw=text)
     consumed_ranges: list[tuple[int, int]] = []
+    address_span = None
 
     def mark_consumed(m: re.Match) -> None:
         consumed_ranges.append((m.start(), m.end()))
@@ -288,6 +289,7 @@ def parse_order(text: str) -> OrderInfo:
     m = RE_ADDRESS_TAGGED.search(text)
     if m:
         order.address = _extract_address_tag(text)
+        address_span = _address_span_from_value(text, order.address)
         mark_consumed(m)
 
     # 商品（标签）
@@ -318,13 +320,14 @@ def parse_order(text: str) -> OrderInfo:
                 order.landline = m.group()
                 break
 
-    # 地址（省份匹配）
+    # 地址（标签外的完整候选）
     if not order.address:
-        m = RE_ADDRESS_PROVINCE.search(text)
-        if m:
-            order.address = m.group(1)
+        address_span = extract_address_span(text)
+        if address_span:
+            order.address = address_span.value
         else:
             order.address = _detect_address_without_province(text)
+            address_span = _address_span_from_value(text, order.address)
 
     # --- 2b. 「地址 电话 姓名 物品」同行格式 ---
     # 例："北京市大兴区亦庄经济开发区京东总部2号楼 15811111111 李明 两箱大桃"
@@ -427,6 +430,13 @@ def parse_order(text: str) -> OrderInfo:
                 if m:
                     order.name = m.group(1)
 
+    if not order.name:
+        order.name = extract_name_after_phone(
+            text,
+            order.phone or order.landline,
+            address_span,
+        )
+
     # --- 3. 行级解析：把单行姓名和单行商品找出来 ---
 
     lines = text.split('\n')
@@ -488,6 +498,13 @@ def parse_order(text: str) -> OrderInfo:
                     items = [it for it in items if not _is_name_token(it.get("name", ""))]
                     if items:
                         order.items.extend(items)
+
+    if address_span:
+        order.items = [
+            item
+            for item in order.items
+            if not is_item_inside_address_span(item, address_span)
+        ]
 
     # 未识别出的内容归入面单备注，避免整体落入自定义信息
     unrecognized = _unrecognized_text(text, order, consumed_ranges)
@@ -921,10 +938,11 @@ def _extract_address_tag(text: str) -> str:
 
 # ---------- 无省市区前缀地址兜底 ----------
 
-# 命中：1-10 个汉字 + 地址特征词，再接 0-12 个字符与可选门牌后缀
+# 命中：起点合法的 1-10 个汉字 + 地址特征词，再接最多 30 个地址字符
 _ADDR_FEATURE_RE = re.compile(
+    r"(?<![一-龥A-Za-z0-9])"
     r"[\u4e00-\u9fa5]{1,10}(?:路|街|道|巷|苑|园|小区|大厦|广场)"
-    r"[\u4e00-\u9fa50-9A-Za-z]{0,12}(?:号|栋|楼|室|单元|座)?"
+    rf"[{ADDRESS_BODY_CHARS}]{{0,30}}"
 )
 
 
@@ -1060,3 +1078,130 @@ def _normalize_name_token(tok: str) -> Optional[str]:
     """校验姓名 token，返回保留称谓的完整姓名。"""
     parts = _extract_name_parts(tok)
     return parts[0] if parts else None
+
+
+@dataclass(frozen=True)
+class AddressSpan:
+    """地址原文及其在输入文本中的位置。"""
+
+    value: str
+    start: int
+    end: int
+
+
+def _address_span_from_value(text: str, value: str) -> Optional[AddressSpan]:
+    """根据地址原文定位并构造地址区间。"""
+    source = str(text or "")
+    address = str(value or "").strip()
+    if not address:
+        return None
+    start = source.find(address)
+    if start < 0:
+        return None
+    return AddressSpan(address, start, start + len(address))
+
+
+def _trim_address_candidate(
+    text: str,
+    start: int,
+    end: int,
+) -> Optional[AddressSpan]:
+    """裁剪地址候选中的电话尾段与首尾空白。"""
+    value = str(text or "")[start:end]
+    phone_match = RE_PHONE.search(value)
+    if phone_match and phone_match.start() > 0:
+        value = value[:phone_match.start()]
+    value = value.strip(" \t，,、;；:：")
+    if len(value) < 6:
+        return None
+    value_start = str(text or "").find(value, start, end)
+    if value_start < 0:
+        return None
+    return AddressSpan(value, value_start, value_start + len(value))
+
+
+def extract_address_span(text: str) -> Optional[AddressSpan]:
+    """提取起点合法且覆盖最完整的地址候选。"""
+    source = str(text or "")
+    if not source.strip():
+        return None
+
+    candidates = []
+    for match in RE_ADDRESS_PROVINCE.finditer(source):
+        candidate = _trim_address_candidate(
+            source,
+            match.start(1),
+            match.end(1),
+        )
+        if candidate:
+            candidates.append(candidate)
+
+    for match in _ADDR_FEATURE_RE.finditer(source):
+        candidate = _trim_address_candidate(
+            source,
+            match.start(),
+            match.end(),
+        )
+        if candidate:
+            candidates.append(candidate)
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (-len(item.value), item.start))
+    return candidates[0]
+
+
+def extract_name_after_phone(
+    text: str,
+    phone: str,
+    address_span: Optional[AddressSpan] = None,
+) -> str:
+    """提取手机号后直接拼接的 2-4 字姓名。"""
+    source = str(text or "")
+    phone_text = str(phone or "").strip()
+    if not phone_text or phone_text not in source:
+        return ""
+
+    phone_start = source.find(phone_text)
+    if address_span and phone_start < address_span.end:
+        return ""
+
+    suffix = source[phone_start + len(phone_text):]
+    line_end = suffix.find("\n")
+    if line_end >= 0:
+        suffix = suffix[:line_end]
+
+    match = re.match(
+        r"^\s*[，,]?\s*([一-龥]{2,4})(?=\s*(?:$|[，,、;；。]))",
+        suffix,
+    )
+    if not match:
+        return ""
+
+    candidate = match.group(1)
+    if (
+        _looks_like_product(candidate)
+        or _ADDR_NAME_TOKEN_RE.fullmatch(candidate)
+        or any(token in candidate for token in NAME_BLACKLIST)
+    ):
+        return ""
+    return _normalize_name_token(candidate) or ""
+
+
+def is_item_inside_address_span(
+    item: dict,
+    address_span: Optional[AddressSpan],
+) -> bool:
+    """判断商品候选原文是否属于完整地址区间。"""
+    if not isinstance(item, dict) or not address_span:
+        return False
+    raw = str(item.get("raw") or item.get("name") or "").strip()
+    if not raw:
+        return False
+    normalized_raw = re.sub(r"\s+", "", raw)
+    normalized_address = re.sub(r"\s+", "", address_span.value)
+    return bool(
+        normalized_raw
+        and normalized_address
+        and normalized_raw in normalized_address
+    )

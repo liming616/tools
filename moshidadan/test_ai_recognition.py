@@ -587,13 +587,16 @@ class RecognitionCoordinatorTest(unittest.TestCase):
         self.assertEqual(outcome.source, "error")
         self.assertIn("返回次数超过原文", outcome.warnings[0])
 
-    def test_ungrounded_ai_address_is_left_empty_instead_of_local_fallback(self):
+    def test_ungrounded_ai_address_uses_local_grounded_fallback(self):
         payload = self._payload()
         payload["receivers"][0]["full_address"] = "上海市浦东新区xx路2号"
         outcome = self._coordinator(client=FakeClient(payload)).recognize_receiver(
             "李四 13900139000 上海市浦东新区"
         )
-        self.assertEqual(outcome.receiver_rows[0]["full_address"], "")
+        self.assertEqual(
+            outcome.receiver_rows[0]["full_address"],
+            "上海市浦东新区",
+        )
         self.assertEqual(outcome.receiver_rows[0]["name"], "李四")
         self.assertEqual(outcome.source, "mixed")
         self.assertTrue(outcome.warnings)
@@ -638,3 +641,39 @@ class RecognitionCoordinatorTest(unittest.TestCase):
         self.assertEqual(row["full_address"], "")
         self.assertEqual(row["notes"], "孙先生 18273823222")
         self.assertIn("未返回有效收件人信息", outcome.warnings[0])
+
+    def test_deepseek_truncated_city_address_uses_local_complete_candidate(self):
+        """回归：AI 地址截断时补全地址，且地址不得进入备注。"""
+        source = (
+            "2箱中果，沈阳市皇姑区昆山西路148-4号，"
+            "15640300099无忧小草"
+        )
+        payload = {
+            "sender": {},
+            "receivers": [
+                {
+                    "source_indexes": [0],
+                    "name": "",
+                    "phone": "15640300099",
+                    "landline": "",
+                    "full_address": "山西路148-4号",
+                    "unmatched_text": "2箱中果",
+                    "confidence": 0.9,
+                }
+            ],
+        }
+        coordinator = RecognitionCoordinator(
+            {"deepseek": {"enabled": True}},
+            FakeSecretManager(),
+            lambda key: FakeClient(payload),
+            lambda text: {},
+            lambda text: [],
+        )
+
+        outcome = coordinator.recognize_pair("", source)
+        row = outcome.receiver_rows[0]
+
+        self.assertEqual(row["name"], "无忧小草")
+        self.assertEqual(row["full_address"], "沈阳市皇姑区昆山西路148-4号")
+        self.assertEqual(row["notes"], "2箱中果")
+        self.assertEqual(row["item_count"], "2")
